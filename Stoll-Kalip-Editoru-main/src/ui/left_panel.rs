@@ -48,27 +48,33 @@ fn numeric_edit_with_sign_menu<IdSalt: std::hash::Hash + Copy>(
     width: f32,
     enabled: bool,
 ) -> (Option<String>, Option<SignAction>) {
-    let edited = win32_numeric_text_edit(ui, id_salt, value_text, width, enabled);
+    let mut edited = None;
     let mut sign_action = None;
-    let rect = ui.min_rect();
-    let ctx_id = ui.id().with(("sign_ctx_menu", id_salt));
-    let resp = ui.interact(rect, ctx_id, Sense::click());
-    resp.context_menu(|ui| {
-        if ui
-            .button(tr_en("- (Eksi yap)", "- (Set negative)"))
-            .clicked()
-        {
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+
+        edited = win32_numeric_text_edit(ui, id_salt, value_text, width, enabled);
+
+        let minus = ui.add_enabled(
+            enabled,
+            egui::Button::new(egui::RichText::new("−").font(bold_font(12.0)))
+                .min_size(vec2(20.0, 20.0)),
+        );
+        if minus.on_hover_text(tr_en("Negatif yap", "Set negative")).clicked() {
             sign_action = Some(SignAction::Minus);
-            ui.close_menu();
         }
-        if ui
-            .button(tr_en("+ (Artı yap)", "+ (Set positive)"))
-            .clicked()
-        {
+
+        let plus = ui.add_enabled(
+            enabled,
+            egui::Button::new(egui::RichText::new("+").font(bold_font(12.0)))
+                .min_size(vec2(20.0, 20.0)),
+        );
+        if plus.on_hover_text(tr_en("Pozitif yap", "Set positive")).clicked() {
             sign_action = Some(SignAction::Plus);
-            ui.close_menu();
         }
     });
+
     (edited, sign_action)
 }
 
