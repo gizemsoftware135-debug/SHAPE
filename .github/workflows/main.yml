@@ -15,18 +15,22 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Gerekli Paketleri Yukle
+      - name: Gerekli Paketleri Yukle ve EXE Olustur
+        shell: pwsh
         run: |
+          $appFile = Get-ChildItem -Recurse -Filter "app.py" | Select-Object -First 1
+          if (-not $appFile) {
+            Write-Error "app.py dosyasi bulunamadi!"
+            exit 1
+          }
+          $projDir = $appFile.DirectoryName
+          Set-Location $projDir
           pip install pyinstaller
-          if (Test-Path "SAHAF-main/requirements.txt") { pip install -r SAHAF-main/requirements.txt }
-
-      - name: EXE Olustur
-        run: |
-          cd SAHAF-main
+          if (Test-Path "requirements.txt") { pip install -r requirements.txt }
           pyinstaller --onefile --windowed app.py
 
       - name: EXE Dosyasini Indirilebilir Yap
         uses: actions/upload-artifact@v4
         with:
-          name: SHAPE-EXE
-          path: SAHAF-main/dist/*.exe
+          name: Uygulama-EXE
+          path: "**/dist/*.exe"
