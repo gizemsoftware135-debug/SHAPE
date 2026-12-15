@@ -1,4 +1,4 @@
-﻿use egui::{
+use egui::{
     vec2, Color32, CornerRadius, Frame, Margin, Rect, Sense, Stroke, Ui,
 };
 
@@ -739,6 +739,16 @@ pub fn show_menu_bar(
                         actions.push(AppAction::SwapLeftRight);
                         ui.close_menu();
                     }
+                    ui.separator();
+                    if menu_item(
+                        ui,
+                        tr_en("Hesap Makinesi", "Calculator"),
+                        "",
+                        true,
+                    ) {
+                        open_system_calculator();
+                        ui.close_menu();
+                    }
                 });
 
                 // ── Pencere (Çoklu açık kalıp yönetimi) ────────────────────────
@@ -1386,6 +1396,36 @@ fn menu_radio_item(
     let btn = egui::Button::new(egui::RichText::new(text).font(regular_font(11.5)))
         .shortcut_text(shortcut);
     ui.add_enabled(enabled, btn).clicked()
+}
+
+fn open_system_calculator() {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("calc.exe").spawn();
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .arg("-a")
+            .arg("Calculator")
+            .spawn();
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        for cmd in [
+            "gnome-calculator",
+            "kcalc",
+            "xfce4-calculator",
+            "qalculate-gtk",
+            "bc",
+        ] {
+            if std::process::Command::new(cmd).spawn().is_ok() {
+                break;
+            }
+        }
+    }
 }
 
 /// Draw a small mini shape preview thumbnail inside `rect` (used by Left Panel element strip & Top Panel).
