@@ -1,11 +1,11 @@
 [package]
 name = "stoll_kalip_editoru"
-version = "1.1.7"
-edition = "2021"
-authors = ["Gökhan Yücel"]
+version = "1.1.8"
+edition = "2026"
+authors = ["GİZEM YAZILIM"]
 license = "MIT"
 description = "Stoll M1plus VecFormEditor (.shp / .shv) uyumlu açık kaynaklı kalıp editörü"
-repository = "https://github.com/gokhantr/Stoll-Kalip-Editoru"
+repository = "https://github.com"
 
 [lib]
 name = "stoll_kalip_editoru"
