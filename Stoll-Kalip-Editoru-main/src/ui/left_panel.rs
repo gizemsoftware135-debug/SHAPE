@@ -1,4 +1,4 @@
-﻿use egui::{vec2, Align, Color32, CornerRadius, Margin, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{vec2, Align, Color32, CornerRadius, Margin, Rect, Sense, Stroke, StrokeKind, Ui};
 
 use stoll_kalip_editoru::i18n::tr_en;
 use stoll_kalip_editoru::math::{
@@ -19,6 +19,12 @@ use crate::ui::{
     element_art_label_tr, AppAction, TableMode, UiState, SECONDARY_ELEMENT_TYPES,
 };
 
+#[derive(Clone, Copy)]
+enum SignAction {
+    Minus,
+    Plus,
+}
+
 fn element_short_tag_tr(art_tag_id: i32) -> &'static str {
     match art_tag_id {
         1 => tr_en("Ana", "Basic"),
@@ -33,6 +39,37 @@ fn element_short_tag_tr(art_tag_id: i32) -> &'static str {
         10 => tr_en("Pens", "Dart"),
         _ => tr_en("Ana", "Basic"),
     }
+}
+
+fn numeric_edit_with_sign_menu<IdSalt: std::hash::Hash + Copy>(
+    ui: &mut Ui,
+    id_salt: IdSalt,
+    value_text: String,
+    width: f32,
+    enabled: bool,
+) -> (Option<String>, Option<SignAction>) {
+    let edited = win32_numeric_text_edit(ui, id_salt, value_text, width, enabled);
+    let mut sign_action = None;
+    let rect = ui.min_rect();
+    let ctx_id = ui.id().with(("sign_ctx_menu", id_salt));
+    let resp = ui.interact(rect, ctx_id, Sense::click());
+    resp.context_menu(|ui| {
+        if ui
+            .button(tr_en("- (Eksi yap)", "- (Set negative)"))
+            .clicked()
+        {
+            sign_action = Some(SignAction::Minus);
+            ui.close_menu();
+        }
+        if ui
+            .button(tr_en("+ (Artı yap)", "+ (Set positive)"))
+            .clicked()
+        {
+            sign_action = Some(SignAction::Plus);
+            ui.close_menu();
+        }
+    });
+    (edited, sign_action)
 }
 
 /// Clean Light Studio `Elemanlar` card placed directly beneath the Left `CadCanvas`.
@@ -442,6 +479,8 @@ pub fn show_elements_strip(
                     element_distance_from_top(doc, elem_idx);
                 let mut pending_offset_x: Option<f64> = None;
                 let mut pending_offset_x_base: Option<f64> = None;
+                let mut pending_offset_x_sign: Option<SignAction> = None;
+                let mut pending_offset_x_base_sign: Option<SignAction> = None;
                 let mut pending_y_bottom: Option<f64> = None;
                 let mut pending_y_top: Option<f64> = None;
                 let mut pending_art_tag: Option<i32> = None;
@@ -557,16 +596,16 @@ pub fn show_elements_strip(
                         });
 
                         // ── Row B: X & Y Position Grid ───────────────────────────────────
-                      let disp_x = if is_mm_mode {
-    format!("{:.1}", el.offset_x_mm.abs())
-} else {
-    format!("{:.0}", el.offset_x_stitches.abs())
-};
-let disp_x_base = if is_mm_mode {
-    format!("{:.1}", el.offset_x_mm_base.abs())
-} else {
-    format!("{:.0}", el.offset_x_stitches_base.abs())
-};
+                        let disp_x = if is_mm_mode {
+                            format!("{:.1}", el.offset_x_mm)
+                        } else {
+                            format!("{:.0}", el.offset_x_stitches)
+                        };
+                        let disp_x_base = if is_mm_mode {
+                            format!("{:.1}", el.offset_x_mm_base)
+                        } else {
+                            format!("{:.0}", el.offset_x_stitches_base)
+                        };
                         let x_unit = if is_mm_mode {
                             "mm"
                         } else {
@@ -604,13 +643,17 @@ let disp_x_base = if is_mm_mode {
                                             .font(regular_font(9.8))
                                             .color(colors::TEXT_SECONDARY),
                                         );
-                                        if let Some(txt) = win32_numeric_text_edit(
+                                        let (edited, sign) = numeric_edit_with_sign_menu(
                                             ui,
                                             ("studio_off_x", elem_idx),
                                             disp_x.clone(),
                                             40.0,
                                             true,
-                                        ) {
+                                        );
+                                        if let Some(s) = sign {
+                                            pending_offset_x_sign = Some(s);
+                                        }
+                                        if let Some(txt) = edited {
                                             if let Ok(v) =
                                                 txt.trim().replace(',', ".").parse::<f64>()
                                             {
@@ -629,13 +672,17 @@ let disp_x_base = if is_mm_mode {
                                             .font(regular_font(9.5))
                                             .color(colors::TEXT_SECONDARY),
                                         );
-                                        if let Some(txt) = win32_numeric_text_edit(
+                                        let (edited_base, sign_base) = numeric_edit_with_sign_menu(
                                             ui,
                                             ("studio_off_x_base", elem_idx),
                                             disp_x_base.clone(),
                                             40.0,
                                             true,
-                                        ) {
+                                        );
+                                        if let Some(s) = sign_base {
+                                            pending_offset_x_base_sign = Some(s);
+                                        }
+                                        if let Some(txt) = edited_base {
                                             if let Ok(v) =
                                                 txt.trim().replace(',', ".").parse::<f64>()
                                             {
@@ -783,13 +830,17 @@ let disp_x_base = if is_mm_mode {
                                                     .font(regular_font(9.8))
                                                     .color(colors::TEXT_SECONDARY),
                                                 );
-                                                if let Some(txt) = win32_numeric_text_edit(
+                                                let (edited, sign) = numeric_edit_with_sign_menu(
                                                     ui,
                                                     ("studio_off_x", elem_idx),
                                                     disp_x,
                                                     40.0,
                                                     true,
-                                                ) {
+                                                );
+                                                if let Some(s) = sign {
+                                                    pending_offset_x_sign = Some(s);
+                                                }
+                                                if let Some(txt) = edited {
                                                     if let Ok(v) =
                                                         txt.trim().replace(',', ".").parse::<f64>()
                                                     {
@@ -851,6 +902,47 @@ let disp_x_base = if is_mm_mode {
                     }
                 }
 
+                if let Some(sign) = pending_offset_x_sign {
+                    undo.push(tr_en("Orta eksen", "Center axis"), doc);
+                    if let Some(el) = doc.elements.get_mut(elem_idx) {
+                        let apply_sign = |val: f64| match sign {
+                            SignAction::Minus => -val.abs(),
+                            SignAction::Plus => val.abs(),
+                        };
+                        if is_mm_mode {
+                            let v = apply_sign(el.offset_x_mm);
+                            el.offset_x_mm = round2(v);
+                            el.offset_x_stitches = mm_to_stitches(v, &hdr) as f64;
+                        } else {
+                            let st = apply_sign(el.offset_x_stitches.round());
+                            el.offset_x_stitches = st;
+                            el.offset_x_mm = round2(stitches_to_mm(st as i32, &hdr));
+                        }
+                        doc.dirty = true;
+                    }
+                }
+                if let Some(sign) = pending_offset_x_base_sign {
+                    undo.push(
+                        tr_en("Ana kesimin orta ekseni", "Center axis of basic shape"),
+                        doc,
+                    );
+                    if let Some(el) = doc.elements.get_mut(elem_idx) {
+                        let apply_sign = |val: f64| match sign {
+                            SignAction::Minus => -val.abs(),
+                            SignAction::Plus => val.abs(),
+                        };
+                        if is_mm_mode {
+                            let v = apply_sign(el.offset_x_mm_base);
+                            el.offset_x_mm_base = round2(v);
+                            el.offset_x_stitches_base = mm_to_stitches(v, &hdr) as f64;
+                        } else {
+                            let st = apply_sign(el.offset_x_stitches_base.round());
+                            el.offset_x_stitches_base = st;
+                            el.offset_x_mm_base = round2(stitches_to_mm(st as i32, &hdr));
+                        }
+                        doc.dirty = true;
+                    }
+                }
                 if let Some(v) = pending_offset_x {
                     undo.push(tr_en("Orta eksen", "Center axis"), doc);
                     if let Some(el) = doc.elements.get_mut(elem_idx) {
