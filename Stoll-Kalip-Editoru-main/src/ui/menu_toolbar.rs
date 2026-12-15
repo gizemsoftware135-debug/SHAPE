@@ -739,16 +739,6 @@ pub fn show_menu_bar(
                         actions.push(AppAction::SwapLeftRight);
                         ui.close_menu();
                     }
-                    ui.separator();
-                    if menu_item(
-                        ui,
-                        tr_en("Hesap Makinesi", "Calculator"),
-                        "",
-                        true,
-                    ) {
-                        open_system_calculator();
-                        ui.close_menu();
-                    }
                 });
 
                 // ── Pencere (Çoklu açık kalıp yönetimi) ────────────────────────
@@ -1140,6 +1130,117 @@ pub fn show_toolbar(
                     actions.push(AppAction::ShowAbout);
                 }
 
+                // ── Hakkında Yanında: Hesap Makinesi + Altında Saat/Tarih/Gün Formu
+                let calc_rect = ui
+                    .vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+
+                        if studio_icon_chip(
+                            ui,
+                            ChipIcon::Glyph(StudioGlyph::Info),
+                            tr_en("Hesap Makinesi", "Calculator"),
+                            tr_en("Sistem hesap makinesini aç", "Open system calculator"),
+                            false,
+                            true,
+                        ) {
+                            open_system_calculator();
+                        }
+
+                        let clock_clicked = ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(tr_en("Saat ve Tarih", "Clock & Date"))
+                                        .font(regular_font(10.0))
+                                        .color(if state.clock_date_form_open {
+                                            colors::WIN_BLUE
+                                        } else {
+                                            colors::TEXT_SECONDARY
+                                        }),
+                                )
+                                .small(),
+                            )
+                            .on_hover_text(tr_en(
+                                "Büyük saat, tarih ve gün formunu aç/kapat",
+                                "Toggle large clock, date and day form",
+                            ))
+                            .clicked();
+
+                        if clock_clicked {
+                            state.clock_date_form_open = !state.clock_date_form_open;
+                        }
+                    })
+                    .response
+                    .rect;
+
+                if state.clock_date_form_open {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(500));
+
+                    let now_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+
+                    let local_secs = now_secs + 3 * 3600;
+                    let days_since_epoch = local_secs / 86400;
+                    let secs_of_day = local_secs % 86400;
+
+                    let hour = (secs_of_day / 3600) as u32;
+                    let minute = ((secs_of_day % 3600) / 60) as u32;
+                    let second = (secs_of_day % 60) as u32;
+
+                    let (year, month, day, weekday_idx) = civil_from_days(days_since_epoch as i64);
+
+                    let day_name = match weekday_idx {
+                        0 => tr_en("PAZARTESİ", "MONDAY"),
+                        1 => tr_en("SALI", "TUESDAY"),
+                        2 => tr_en("ÇARŞAMBA", "WEDNESDAY"),
+                        3 => tr_en("PERŞEMBE", "THURSDAY"),
+                        4 => tr_en("CUMA", "FRIDAY"),
+                        5 => tr_en("CUMARTESİ", "SATURDAY"),
+                        _ => tr_en("PAZAR", "SUNDAY"),
+                    };
+
+                    let mut open = state.clock_date_form_open;
+                    egui::Window::new(tr_en("Saat, Tarih ve Gün", "Time, Date & Day"))
+                        .id(egui::Id::new("hesap_makinesi_alti_saat_tarih_formu"))
+                        .default_pos(egui::pos2(calc_rect.left(), calc_rect.bottom() + 6.0))
+                        .collapsible(false)
+                        .resizable(false)
+                        .open(&mut open)
+                        .show(ui.ctx(), |win_ui| {
+                            win_ui.set_min_width(300.0);
+                            win_ui.vertical_centered(|win_ui| {
+                                win_ui.add_space(4.0);
+                                win_ui.label(
+                                    egui::RichText::new(day_name)
+                                        .font(bold_font(22.0))
+                                        .color(colors::WIN_BLUE),
+                                );
+                                win_ui.add_space(4.0);
+                                win_ui.label(
+                                    egui::RichText::new(format!(
+                                        "{:02}:{:02}:{:02}",
+                                        hour, minute, second
+                                    ))
+                                    .font(bold_font(34.0))
+                                    .color(colors::TEXT_BLACK),
+                                );
+                                win_ui.add_space(4.0);
+                                win_ui.label(
+                                    egui::RichText::new(format!(
+                                        "{:02}.{:02}.{:04}",
+                                        day, month, year
+                                    ))
+                                    .font(bold_font(22.0))
+                                    .color(colors::TEXT_SECONDARY),
+                                );
+                                win_ui.add_space(6.0);
+                            });
+                        });
+                    state.clock_date_form_open = open;
+                }
+
                 if let Some(tag) = available_update_tag {
                     if studio_flashing_update_alert(ui, tag) {
                         actions.push(AppAction::ShowAbout);
@@ -1157,6 +1258,21 @@ pub fn show_toolbar(
         ],
         Stroke::new(1.0_f32, colors::BORDER_MID),
     );
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32, usize) {
+    let weekday = ((days + 3).rem_euclid(7)) as usize;
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year as i32, m as u32, d as u32, weekday)
 }
 
 #[derive(Clone, Copy)]
@@ -1302,7 +1418,6 @@ fn studio_icon_chip(
 }
 
 fn studio_flashing_update_alert(ui: &mut Ui, tag: &str) -> bool {
-    // Request periodic repaint ONLY while this update alert is visible (~2 Hz pulse).
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(250));
     let t = ui.input(|i| i.time);
@@ -1457,7 +1572,6 @@ pub fn paint_shape_thumbnail(
         egui::pos2(sx, sy)
     };
 
-    // White dash-dot center axis (X = 0)
     if draw_center_axis {
         let x0 = to_screen(0.0, 0.0).x.clamp(rect.left() + 2.0, rect.right() - 2.0);
         let mut y = rect.top() + 3.0;
@@ -1474,7 +1588,6 @@ pub fn paint_shape_thumbnail(
         }
     }
 
-    // Draw polylines
     for &(pts, color, width) in polylines_mm {
         if pts.len() >= 2 {
             let screen_pts: Vec<egui::Pos2> = pts.iter().map(|p| to_screen(p.x, p.y)).collect();
@@ -1482,7 +1595,6 @@ pub fn paint_shape_thumbnail(
         }
     }
 
-    // Frame border
     let border_col = selected_border.unwrap_or(colors::BORDER_3D_LO);
     let border_w: f32 = if selected_border.is_some() { 1.5 } else { 1.0 };
     painter.rect_stroke(
