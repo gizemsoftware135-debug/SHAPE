@@ -1669,7 +1669,7 @@ impl KalipEditorApp {
                     }
                 }
                 AppAction::SwapLeftRightAll => {
-                    // Toplu: aynalaması kapalı tüm elemanlarda sırayla (orijinal yöntemle) değiştir.
+                    // Toplu: aynalaması kapalı tüm elemanlarda orijinal swap_left_right ile sırayla değiştir.
                     self.state.editing_cell = None;
                     self.push_undo(tr_en("Tümünde sol-sağ değiştir", "Swap Left-Right (all)"));
                     let mut count = 0usize;
@@ -1680,21 +1680,9 @@ impl KalipEditorApp {
                     }
                     if count > 0 {
                         self.state.set_status(
-                            format!(
-                                "{} {}",
-                                count,
-                                tr_en(
-                                    "elemanın sol ve sağ tarafı değiştirildi.",
-                                    "elements had left and right sides swapped.",
-                                )
-                            ),
-                            false,
-                        );
-                    } else {
-                        self.state.set_status(
                             tr_en(
-                                "Değiştirilecek (aynalaması kapalı) eleman yok.",
-                                "No non-mirrored elements to swap.",
+                                "Tüm elemanlarda sol ve sağ kenarlar değiştirildi.",
+                                "Left and right sides swapped on all elements.",
                             ),
                             false,
                         );
