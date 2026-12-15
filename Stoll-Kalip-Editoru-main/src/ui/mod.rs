@@ -187,8 +187,6 @@ pub struct UiState {
     /// View toggles (`Görünüm` menu & Modern Studio toolbar).
     pub always_on_top: bool,
     pub show_graphics: bool,
-    pub auto_preview_on_edit: bool,
-    pub needs_auto_preview: bool,
     pub hide_readonly_columns: bool,
     pub preset_name_as_comment: bool,
     pub show_status_bar: bool,
@@ -260,8 +258,6 @@ impl Default for UiState {
             selected_preset_idx: 1, // "2 : CMS  >6< / <1>" default as in screenshot 222001.png
             always_on_top: false,
             show_graphics: false,
-            auto_preview_on_edit: true,
-            needs_auto_preview: false,
             hide_readonly_columns: false,
             preset_name_as_comment: true,
             show_status_bar: true,
@@ -374,8 +370,7 @@ pub enum AppAction {
     ToggleAlwaysOnTop,
     ToggleGraphics,
     SwapLeftRight,
-    SwapLeftRightSequentialAllElements,
-    SwapLeftRightBatchAllElements,
+    SwapLeftRightAll,
 
     // Elements toolbar
     AddElement,
