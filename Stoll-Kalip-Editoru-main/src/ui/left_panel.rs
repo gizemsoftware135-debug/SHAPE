@@ -557,16 +557,16 @@ pub fn show_elements_strip(
                         });
 
                         // ── Row B: X & Y Position Grid ───────────────────────────────────
-                        let disp_x = if is_mm_mode {
-                            format!("{:.1}", el.offset_x_mm)
-                        } else {
-                            format!("{:.0}", el.offset_x_stitches)
-                        };
-                        let disp_x_base = if is_mm_mode {
-                            format!("{:.1}", el.offset_x_mm_base)
-                        } else {
-                            format!("{:.0}", el.offset_x_stitches_base)
-                        };
+                      let disp_x = if is_mm_mode {
+    format!("{:.1}", el.offset_x_mm.abs())
+} else {
+    format!("{:.0}", el.offset_x_stitches.abs())
+};
+let disp_x_base = if is_mm_mode {
+    format!("{:.1}", el.offset_x_mm_base.abs())
+} else {
+    format!("{:.0}", el.offset_x_stitches_base.abs())
+};
                         let x_unit = if is_mm_mode {
                             "mm"
                         } else {
