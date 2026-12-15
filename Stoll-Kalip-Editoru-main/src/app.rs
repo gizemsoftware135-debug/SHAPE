@@ -3855,8 +3855,8 @@ impl KalipEditorApp {
                             );
                             ui.label(
                                 egui::RichText::new(tr_en(
-                                    "Geliştirici: Gökhan Yücel",
-                                    "Developer: Gökhan Yücel",
+                                    "Geliştirici: DESENCİİSA",
+                                    "Developer: DESENCİİSA",
                                 ))
                                 .font(regular_font(11.0))
                                 .color(colors::TEXT_SECONDARY),
@@ -3877,8 +3877,8 @@ impl KalipEditorApp {
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(tr_en(
-                                        "Bu yazılım Gökhan Yücel tarafından geliştirilmiş olup, sektörün ücretsiz ve sınırsız kullanımına sunulmuştur. Aşağıdaki butonlardan yaşadığınız hataları, eksiklikleri veya gelişmesini istediğiniz özellikleri bildirebilir, yazılımı beğendiyseniz GitHub sayfasından yıldız vererek puanlayabilirsiniz.",
-                                        "This software was developed by Gökhan Yücel and is provided free and unrestricted for industry use. You can report bugs, missing features, or suggestions using the buttons below, and if you like the software, please star it on GitHub.",
+                                        "Bu yazılım DESENCİİSA tarafından geliştirilmiş olup, sektörün ücretsiz ve sınırsız kullanımına sunulmuştur. Aşağıdaki butonlardan yaşadığınız hataları, eksiklikleri veya gelişmesini istediğiniz özellikleri bildirebilir, yazılımı beğendiyseniz GitHub sayfasından yıldız vererek puanlayabilirsiniz.",
+                                        "This software was developed by DESENCİİSA and is provided free and unrestricted for industry use. You can report bugs, missing features, or suggestions using the buttons below, and if you like the software, please star it on GitHub.",
                                     ))
                                     .font(regular_font(11.0))
                                     .color(Color32::from_rgb(0x0C, 0x4A, 0x6E)),
