@@ -48,36 +48,25 @@ fn numeric_edit_with_sign_menu<IdSalt: std::hash::Hash + Copy>(
     width: f32,
     enabled: bool,
 ) -> (Option<String>, Option<SignAction>) {
-    // Sağ tık menüsü yerine alanın yanında "-" ve "+" butonları.
-    let mut edited = None;
+    let edited = win32_numeric_text_edit(ui, id_salt, value_text, width, enabled);
     let mut sign_action = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        edited = win32_numeric_text_edit(ui, id_salt, value_text, width, enabled);
-        let mk = |label: &str| {
-            egui::Button::new(
-                egui::RichText::new(label)
-                    .font(bold_font(11.0))
-                    .color(colors::TEXT_BLACK),
-            )
-            .fill(Color32::from_rgb(0xF1, 0xF5, 0xF9))
-            .stroke(Stroke::new(0.5_f32, colors::BORDER_MID))
-            .corner_radius(CornerRadius::same(3))
-            .min_size(vec2(18.0, 18.0))
-        };
+    let rect = ui.min_rect();
+    let ctx_id = ui.id().with(("sign_ctx_menu", id_salt));
+    let resp = ui.interact(rect, ctx_id, Sense::click());
+    resp.context_menu(|ui| {
         if ui
-            .add_enabled(enabled, mk("-"))
-            .on_hover_text(tr_en("Eksi yap", "Set negative"))
+            .button(tr_en("- (Eksi yap)", "- (Set negative)"))
             .clicked()
         {
             sign_action = Some(SignAction::Minus);
+            ui.close_menu();
         }
         if ui
-            .add_enabled(enabled, mk("+"))
-            .on_hover_text(tr_en("Artı yap", "Set positive"))
+            .button(tr_en("+ (Artı yap)", "+ (Set positive)"))
             .clicked()
         {
             sign_action = Some(SignAction::Plus);
+            ui.close_menu();
         }
     });
     (edited, sign_action)
@@ -197,7 +186,7 @@ pub fn show_elements_strip(
                 if doc.elements.iter().any(|e| !e.mirrored)
                     && win32_button(ui, tr_en("Tümünü Sol↔Sağ", "Swap All L↔R"), vec2(92.0, 20.0), true)
                         .on_hover_text(tr_en(
-                            "Aynalaması kapalı tüm elemanların sol ve sağ tarafını toplu değiştirir",
+                            "Aynalaması kapalı tüm elemanların sol ve sağ kenarını toplu değiştirir",
                             "Swaps left/right of all non-mirrored elements at once",
                         ))
                         .clicked()
