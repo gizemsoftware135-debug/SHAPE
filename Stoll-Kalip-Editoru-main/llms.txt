@@ -1,0 +1,9 @@
+# Stoll Kalıp Editörü
+
+> Düz örme (triko) makineleri için M1plus lisansından bağımsız, açık kaynaklı (MIT), `.shp` / `.shv` uyumlu Windows masaüstü kalıp editörü.
+> Open-source (MIT), standalone Windows `.shp` / `.shv` knitting shape editor compatible with Stoll M1plus, requiring no M1plus license.
+
+- **Amaç / Purpose:** Triko desinatörlerinin günlük işlerini kolaylaştırmak için büyük emekle geliştirilmiş, sürekli yeni özelliklerle güncellenen ortak bir mesleki araçtır. / Built with deep effort to make flat-knitting designers' daily work dramatically easier and continuously updated.
+- **Birlikte Geliştirme / Collaboration:** Kopyalayıp dağıtmak yerine [GitHub Deposu](https://github.com/gokhantr/Stoll-Kalip-Editoru) üzerinden Issue ve PR ile hep birlikte geliştirilmesi hedeflenir. / Published without personal branding so the community can build it together via Issues and PRs rather than fragmenting clones.
+- **Lisans / License:** MIT — kaynak göstererek (`Gökhan Yücel / Stoll-Kalip-Editoru`) herkes kullanabilir ve geliştirebilir.
+- **Ana Belgeler / Docs:** [README.md](README.md), [AGENTS.md](AGENTS.md), [LICENSE](LICENSE)
