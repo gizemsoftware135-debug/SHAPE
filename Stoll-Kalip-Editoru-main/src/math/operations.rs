@@ -753,8 +753,23 @@ pub fn swap_left_right(doc: &mut FormDocument, elem_idx: usize) -> bool {
     let Some(el) = doc.elements.get_mut(elem_idx) else {
         return false;
     };
+
+    // Ana kesimin orta eksenine göre X kaydırmasını karşı tarafa al (aynalı ve aynasız tüm elemanlar için)
+    el.offset_x_stitches_base = -el.offset_x_stitches_base;
+    el.offset_x_mm_base = -el.offset_x_mm_base;
+
     if el.mirrored {
-        return false;
+        doc.dirty = true;
+        return true;
+    }
+
+    let rem = el.distance_halves.rem_euclid(2);
+    if rem != 0 {
+        el.offset_x_stitches_base -= rem as f64;
+        if doc.header.density_x.abs() > 1e-9 {
+            let half_st_mm = 0.5 * doc.header.density_base_mm / doc.header.density_x;
+            el.offset_x_mm_base -= (rem as f64) * half_st_mm;
+        }
     }
 
     std::mem::swap(&mut el.left_lines, &mut el.right_lines);
@@ -810,6 +825,7 @@ pub fn swap_left_right(doc: &mut FormDocument, elem_idx: usize) -> bool {
     doc.dirty = true;
     true
 }
+
 
 /// Apply `Yönergeler` (`Reglan`, `Artırma`, `Boy`) to selected lines (`[ENG-08]`):
 /// - Non-curve lines (`row > 0`): calls `calculate_and_set_stufung` (preserving `N` and `R`) and sets `default_*` flags.
