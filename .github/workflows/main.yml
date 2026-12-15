@@ -1,4 +1,4 @@
-name: Build EXE
+name: Build Rust EXE
 
 on:
   workflow_dispatch:
@@ -10,27 +10,22 @@ jobs:
       - name: Dosyalari Al
         uses: actions/checkout@v4
 
-      - name: Python Kur
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+      - name: Rust Kur
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Gerekli Paketleri Yukle ve EXE Olustur
+      - name: Rust EXE Olustur
         shell: pwsh
         run: |
-          $appFile = Get-ChildItem -Recurse -Filter "app.py" | Select-Object -First 1
-          if (-not $appFile) {
-            Write-Error "app.py dosyasi bulunamadi!"
+          $cargoFile = Get-ChildItem -Recurse -Filter "Cargo.toml" | Select-Object -First 1
+          if (-not $cargoFile) {
+            Write-Error "Cargo.toml dosyasi bulunamadi!"
             exit 1
           }
-          $projDir = $appFile.DirectoryName
-          Set-Location $projDir
-          pip install pyinstaller
-          if (Test-Path "requirements.txt") { pip install -r requirements.txt }
-          pyinstaller --onefile --windowed app.py
+          Set-Location $cargoFile.DirectoryName
+          cargo build --release
 
       - name: EXE Dosyasini Indirilebilir Yap
         uses: actions/upload-artifact@v4
         with:
           name: Uygulama-EXE
-          path: "**/dist/*.exe"
+          path: "**/target/release/*.exe"
