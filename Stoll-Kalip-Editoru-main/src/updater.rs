@@ -1507,9 +1507,9 @@ zip.extend_from_slice(&0u32.to_le_bytes());
 zip.extend_from_slice(fname);
 let cd_size = (zip.len() as u32) - cd_offset;
 // End of Central Directory
-zip.extend_from_slice(b"PK\x05\x06");
-zip.extend_from
-_slice(&0u16.to_le_bytes());
+zip.extend_from_slice(b"PK\x
+05\x06");
+zip.extend_from_slice(&0u16.to_le_bytes());
 zip.extend_from_slice(&0u16.to_le_bytes());
 zip.extend_from_slice(&1u16.to_le_bytes());
 zip.extend_from_slice(&1u16.to_le_bytes());
