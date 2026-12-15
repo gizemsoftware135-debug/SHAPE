@@ -1653,44 +1653,39 @@ impl KalipEditorApp {
                     }
                 }
                 AppAction::ToggleGraphics => {}
-               AppAction::SwapLeftRight => {
-    if !self.current_elem_mirrored() {
-        self.state.editing_cell = None;
-        self.push_undo(tr_en("Sol-Sağ değiştir", "Swap Left-Right"));
-        if swap_left_right(&mut self.doc, self.state.selected_elem) {
-            auto_sync_closing_lines(&mut self.doc);
-            self.cached_geom = None;
-            self.state.set_status(
-                tr_en(
-                    "Sol ve sağ taraflar değiştirildi.",
-                    "Left and right sides swapped.",
-                ),
-                false,
-            );
-        }
-    }
-}
-AppAction::SwapLeftRightAll => {
-    self.state.editing_cell = None;
-    self.push_undo(tr_en("Tümünde sol-sağ değiştir", "Swap Left-Right (all)"));
-    let mut count = 0usize;
-    for i in 0..self.doc.elements.len() {
-        if !self.doc.elements[i].mirrored && swap_left_right(&mut self.doc, i) {
-            count += 1;
-        }
-    }
-    if count > 0 {
-        auto_sync_closing_lines(&mut self.doc);
-        self.cached_geom = None;
-        self.state.set_status(
-            tr_en(
-                "Tüm elemanlarda sol ve sağ kenarlar değiştirildi.",
-                "Left and right sides swapped on all elements.",
-            ),
-            false,
-        );
-    }
-}
+                             AppAction::SwapLeftRight => {
+                    self.state.editing_cell = None;
+                    self.push_undo(tr_en("Sol-Sağ değiştir", "Swap Left-Right"));
+                    if swap_left_right(&mut self.doc, self.state.selected_elem) {
+                        self.state.set_status(
+                            tr_en(
+                                "Sol ve sağ taraflar değiştirildi.",
+                                "Left and right sides swapped.",
+                            ),
+                            false,
+                        );
+                    }
+                }
+                AppAction::SwapLeftRightAll => {
+                    self.state.editing_cell = None;
+                    self.push_undo(tr_en("Tümünde sol-sağ değiştir", "Swap Left-Right (all)"));
+                    let mut count = 0usize;
+                    for i in 0..self.doc.elements.len() {
+                        if swap_left_right(&mut self.doc, i) {
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        self.state.set_status(
+                            tr_en(
+                                "Tüm elemanlarda sol ve sağ kenarlar değiştirildi.",
+                                "Left and right sides swapped on all elements.",
+                            ),
+                            false,
+                        );
+                    }
+                }
+
                 AppAction::AddElement => {
                     self.reset_element_scoped_modals();
                     self.push_undo(tr_en("Yeni eleman", "New element"));
