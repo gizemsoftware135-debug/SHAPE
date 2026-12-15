@@ -1,0 +1,32 @@
+name: Build EXE
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Dosyalari Al
+        uses: actions/checkout@v4
+
+      - name: Python Kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Gerekli Paketleri Yukle
+        run: |
+          pip install pyinstaller
+          if (Test-Path "SAHAF-main/requirements.txt") { pip install -r SAHAF-main/requirements.txt }
+
+      - name: EXE Olustur
+        run: |
+          cd SAHAF-main
+          pyinstaller --onefile --windowed app.py
+
+      - name: EXE Dosyasini Indirilebilir Yap
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHAPE-EXE
+          path: SAHAF-main/dist/*.exe
