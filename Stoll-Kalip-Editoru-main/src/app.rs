@@ -1653,30 +1653,23 @@ impl KalipEditorApp {
                     }
                 }
                 AppAction::ToggleGraphics => {}
-           AppAction::SwapLeftRightAll => {
-                    self.state.editing_cell = None;
-                    self.push_undo(tr_en("Tümünde sol-sağ değiştir", "Swap Left-Right (all)"));
-                    let mut count = 0usize;
-                    for i in 0..self.doc.elements.len() {
-                        if !self.doc.elements[i].mirrored && swap_left_right(&mut self.doc, i) {
-                            count += 1;
+                AppAction::SwapLeftRight => {
+                    if !self.current_elem_mirrored() {
+                        self.state.editing_cell = None;
+                        self.push_undo(tr_en("Sol-Sağ değiştir", "Swap Left-Right"));
+                        if swap_left_right(&mut self.doc, self.state.selected_elem) {
+                            self.state.set_status(
+                                tr_en(
+                                    "Sol ve sağ taraflar değiştirildi.",
+                                    "Left and right sides swapped.",
+                                ),
+                                false,
+                            );
                         }
-                    }
-                    if count > 0 {
-                        auto_sync_closing_lines(&mut self.doc);
-                        self.cached_geom = None;
-                        self.doc.dirty = true;
-                        self.state.set_status(
-                            tr_en(
-                                "Tüm elemanlarda sol ve sağ kenarlar değiştirildi.",
-                                "Left and right sides swapped on all elements.",
-                            ),
-                            false,
-                        );
                     }
                 }
                 AppAction::SwapLeftRightAll => {
-                    // Toplu: aynalaması kapalı tüm elemanlarda sol-sağ değiştir ve kapanış/önbelleği senkronla.
+                    // Toplu: aynalaması kapalı tüm elemanlarda orijinal swap_left_right ile sırayla değiştir.
                     self.state.editing_cell = None;
                     self.push_undo(tr_en("Tümünde sol-sağ değiştir", "Swap Left-Right (all)"));
                     let mut count = 0usize;
@@ -1686,9 +1679,6 @@ impl KalipEditorApp {
                         }
                     }
                     if count > 0 {
-                        auto_sync_closing_lines(&mut self.doc);
-                        self.cached_geom = None;
-                        self.doc.dirty = true;
                         self.state.set_status(
                             tr_en(
                                 "Tüm elemanlarda sol ve sağ kenarlar değiştirildi.",
