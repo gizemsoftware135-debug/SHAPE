@@ -1131,6 +1131,11 @@ pub fn show_toolbar(
                 }
 
                 // ── Hakkında Yanında: Hesap Makinesi + Altında Saat/Tarih/Gün Formu
+                let clock_state_id = egui::Id::new("clock_date_form_open_state");
+                let mut clock_open = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(clock_state_id).unwrap_or(false));
+
                 let calc_rect = ui
                     .vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -1151,7 +1156,7 @@ pub fn show_toolbar(
                                 egui::Button::new(
                                     egui::RichText::new(tr_en("Saat ve Tarih", "Clock & Date"))
                                         .font(regular_font(10.0))
-                                        .color(if state.clock_date_form_open {
+                                        .color(if clock_open {
                                             colors::WIN_BLUE
                                         } else {
                                             colors::TEXT_SECONDARY
@@ -1166,13 +1171,13 @@ pub fn show_toolbar(
                             .clicked();
 
                         if clock_clicked {
-                            state.clock_date_form_open = !state.clock_date_form_open;
+                            clock_open = !clock_open;
                         }
                     })
                     .response
                     .rect;
 
-                if state.clock_date_form_open {
+                if clock_open {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(500));
 
@@ -1189,25 +1194,26 @@ pub fn show_toolbar(
                     let minute = ((secs_of_day % 3600) / 60) as u32;
                     let second = (secs_of_day % 60) as u32;
 
-                    let (year, month, day, weekday_idx) = civil_from_days(days_since_epoch as i64);
+                    let (year, month, day, weekday_idx) =
+                        civil_from_days(days_since_epoch as i64);
 
                     let day_name = match weekday_idx {
-                        0 => tr_en("PAZARTESİ", "MONDAY"),
-                        1 => tr_en("SALI", "TUESDAY"),
-                        2 => tr_en("ÇARŞAMBA", "WEDNESDAY"),
-                        3 => tr_en("PERŞEMBE", "THURSDAY"),
-                        4 => tr_en("CUMA", "FRIDAY"),
-                        5 => tr_en("CUMARTESİ", "SATURDAY"),
-                        _ => tr_en("PAZAR", "SUNDAY"),
+                        0 => tr_en("PAZAR", "SUNDAY"),
+                        1 => tr_en("PAZARTESİ", "MONDAY"),
+                        2 => tr_en("SALI", "TUESDAY"),
+                        3 => tr_en("ÇARŞAMBA", "WEDNESDAY"),
+                        4 => tr_en("PERŞEMBE", "THURSDAY"),
+                        5 => tr_en("CUMA", "FRIDAY"),
+                        _ => tr_en("CUMARTESİ", "SATURDAY"),
                     };
 
-                    let mut open = state.clock_date_form_open;
+                    let mut win_open = clock_open;
                     egui::Window::new(tr_en("Saat, Tarih ve Gün", "Time, Date & Day"))
                         .id(egui::Id::new("hesap_makinesi_alti_saat_tarih_formu"))
                         .default_pos(egui::pos2(calc_rect.left(), calc_rect.bottom() + 6.0))
                         .collapsible(false)
                         .resizable(false)
-                        .open(&mut open)
+                        .open(&mut win_open)
                         .show(ui.ctx(), |win_ui| {
                             win_ui.set_min_width(300.0);
                             win_ui.vertical_centered(|win_ui| {
@@ -1238,8 +1244,10 @@ pub fn show_toolbar(
                                 win_ui.add_space(6.0);
                             });
                         });
-                    state.clock_date_form_open = open;
+                    clock_open = win_open;
                 }
+
+                ui.ctx().data_mut(|d| d.insert_temp(clock_state_id, clock_open));
 
                 if let Some(tag) = available_update_tag {
                     if studio_flashing_update_alert(ui, tag) {
@@ -1261,7 +1269,7 @@ pub fn show_toolbar(
 }
 
 fn civil_from_days(days: i64) -> (i32, u32, u32, usize) {
-    let weekday = ((days + 3).rem_euclid(7)) as usize;
+    let weekday = ((days + 4).rem_euclid(7)) as usize; // 1970-01-01 = Perşembe (4) -> 0=Pazar..6=Cumartesi
     let z = days + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = (z - era * 146097) as u64;
