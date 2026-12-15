@@ -48,33 +48,27 @@ fn numeric_edit_with_sign_menu<IdSalt: std::hash::Hash + Copy>(
     width: f32,
     enabled: bool,
 ) -> (Option<String>, Option<SignAction>) {
-    let mut edited = None;
+    let edited = win32_numeric_text_edit(ui, id_salt, value_text, width, enabled);
     let mut sign_action = None;
-
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-
-        edited = win32_numeric_text_edit(ui, id_salt, value_text, width, enabled);
-
-        let minus = ui.add_enabled(
-            enabled,
-            egui::Button::new(egui::RichText::new("−").font(bold_font(12.0)))
-                .min_size(vec2(20.0, 20.0)),
-        );
-        if minus.on_hover_text(tr_en("Negatif yap", "Set negative")).clicked() {
+    let rect = ui.min_rect();
+    let ctx_id = ui.id().with(("sign_ctx_menu", id_salt));
+    let resp = ui.interact(rect, ctx_id, Sense::click());
+    resp.context_menu(|ui| {
+        if ui
+            .button(tr_en("- (Eksi yap)", "- (Set negative)"))
+            .clicked()
+        {
             sign_action = Some(SignAction::Minus);
+            ui.close_menu();
         }
-
-        let plus = ui.add_enabled(
-            enabled,
-            egui::Button::new(egui::RichText::new("+").font(bold_font(12.0)))
-                .min_size(vec2(20.0, 20.0)),
-        );
-        if plus.on_hover_text(tr_en("Pozitif yap", "Set positive")).clicked() {
+        if ui
+            .button(tr_en("+ (Artı yap)", "+ (Set positive)"))
+            .clicked()
+        {
             sign_action = Some(SignAction::Plus);
+            ui.close_menu();
         }
     });
-
     (edited, sign_action)
 }
 
@@ -307,6 +301,7 @@ pub fn show_elements_strip(
                     el.distance_halves = dh;
                     doc.dirty = true;
                 }
+                state.needs_auto_preview = true;
             }
 
             // Thin header divider
@@ -334,144 +329,144 @@ pub fn show_elements_strip(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
                             for i in 0..total {
-                                        let is_active = state.selected_elem == i;
-                                        let is_visible = state.all_elements_selected || is_active;
-                                        let (rect, resp) =
-                                            ui.allocate_exact_size(vec2(48.0, 52.0), Sense::click());
+                                let is_active = state.selected_elem == i;
+                                let is_visible = state.all_elements_selected || is_active;
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(vec2(48.0, 52.0), Sense::click());
 
-                                        let thumb_rect = Rect::from_min_max(
-                                            rect.min,
-                                            egui::pos2(rect.right(), rect.bottom() - 15.0),
-                                        );
-                                        let badge_rect = Rect::from_min_max(
-                                            egui::pos2(rect.left(), rect.bottom() - 15.0),
-                                            rect.max,
-                                        );
+                                let thumb_rect = Rect::from_min_max(
+                                    rect.min,
+                                    egui::pos2(rect.right(), rect.bottom() - 15.0),
+                                );
+                                let badge_rect = Rect::from_min_max(
+                                    egui::pos2(rect.left(), rect.bottom() - 15.0),
+                                    rect.max,
+                                );
 
-                                        if let Some(eg) = geom.elements.get(i) {
-                                            let mut lines: Vec<(&[stoll_kalip_editoru::math::Vec2], Color32, f32)> =
-                                                Vec::new();
-                                            if !eg.left_polyline.is_empty() {
-                                                lines.push((
-                                                    &eg.left_polyline,
-                                                    colors::CONTOUR_GREEN,
-                                                    1.0,
-                                                ));
-                                            }
-                                            if !eg.right_polyline.is_empty() {
-                                                lines.push((
-                                                    &eg.right_polyline,
-                                                    colors::CONTOUR_GREEN,
-                                                    1.0,
-                                                ));
-                                            }
-                                            let b = if eg.bounds.0.is_finite() {
-                                                eg.bounds
-                                            } else {
-                                                (-100.0, 100.0, 0.0, 200.0)
-                                            };
-                                            paint_shape_thumbnail(
-                                                ui.painter(),
-                                                thumb_rect,
-                                                &lines,
-                                                b,
-                                                true,
-                                                None,
-                                            );
-                                        } else {
-                                            paint_shape_thumbnail(
-                                                ui.painter(),
-                                                thumb_rect,
-                                                &[],
-                                                (-100.0, 100.0, 0.0, 200.0),
-                                                true,
-                                                None,
-                                            );
+                                if let Some(eg) = geom.elements.get(i) {
+                                    let mut lines: Vec<(&[stoll_kalip_editoru::math::Vec2], Color32, f32)> =
+                                        Vec::new();
+                                    if !eg.left_polyline.is_empty() {
+                                        lines.push((
+                                            &eg.left_polyline,
+                                            colors::CONTOUR_GREEN,
+                                            1.0,
+                                        ));
+                                    }
+                                    if !eg.right_polyline.is_empty() {
+                                        lines.push((
+                                            &eg.right_polyline,
+                                            colors::CONTOUR_GREEN,
+                                            1.0,
+                                        ));
+                                    }
+                                    let b = if eg.bounds.0.is_finite() {
+                                        eg.bounds
+                                    } else {
+                                        (-100.0, 100.0, 0.0, 200.0)
+                                    };
+                                    paint_shape_thumbnail(
+                                        ui.painter(),
+                                        thumb_rect,
+                                        &lines,
+                                        b,
+                                        true,
+                                        None,
+                                    );
+                                } else {
+                                    paint_shape_thumbnail(
+                                        ui.painter(),
+                                        thumb_rect,
+                                        &[],
+                                        (-100.0, 100.0, 0.0, 200.0),
+                                        true,
+                                        None,
+                                    );
+                                }
+
+                                let badge_bg = if is_active {
+                                    colors::WIN_BLUE_FILL
+                                } else if is_visible {
+                                    Color32::from_rgb(0xEE, 0xF5, 0xFF)
+                                } else {
+                                    colors::INPUT_DISABLED_BG
+                                };
+                                let badge_fg = if is_active {
+                                    colors::WIN_BLUE
+                                } else if is_visible {
+                                    Color32::from_rgb(0x1E, 0x40, 0xAF)
+                                } else {
+                                    colors::TEXT_BLACK
+                                };
+                                ui.painter().rect_filled(badge_rect, CornerRadius::ZERO, badge_bg);
+                                ui.painter().text(
+                                    badge_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    format!("{}·{}", i + 1, element_short_tag_tr(doc.elements[i].art_tag_id)),
+                                    if is_active { bold_font(9.5) } else { regular_font(9.5) },
+                                    badge_fg,
+                                );
+
+                                let (border_col, border_w) = if is_active {
+                                    (colors::WIN_BLUE, 2.0_f32)
+                                } else if resp.hovered() {
+                                    (colors::WIN_BLUE, 1.3_f32)
+                                } else if is_visible {
+                                    (Color32::from_rgb(0x93, 0xC5, 0xFD), 1.2_f32)
+                                } else {
+                                    (colors::BORDER_DARK, 1.0_f32)
+                                };
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    CornerRadius::same(4),
+                                    Stroke::new(border_w, border_col),
+                                    StrokeKind::Inside,
+                                );
+
+                                if resp.clicked() {
+                                    if state.selected_elem == i && elem_count > 1 {
+                                        // Toggle between single selected element and all elements visible
+                                        state.all_elements_selected = !state.all_elements_selected;
+                                    } else {
+                                        if state.selected_elem != i {
+                                            crate::ui::grid_table::flush_active_grid_edit(doc, undo, state);
+                                            let old_idx = state.selected_elem;
+                                            ui.ctx().data_mut(|d| {
+                                                d.remove::<String>(ui.make_persistent_id(("studio_elem_name", old_idx)));
+                                            });
                                         }
-
-                                        let badge_bg = if is_active {
-                                            colors::WIN_BLUE_FILL
-                                        } else if is_visible {
-                                            Color32::from_rgb(0xEE, 0xF5, 0xFF)
-                                        } else {
-                                            colors::INPUT_DISABLED_BG
-                                        };
-                                        let badge_fg = if is_active {
-                                            colors::WIN_BLUE
-                                        } else if is_visible {
-                                            Color32::from_rgb(0x1E, 0x40, 0xAF)
-                                        } else {
-                                            colors::TEXT_BLACK
-                                        };
-                                        ui.painter().rect_filled(badge_rect, CornerRadius::ZERO, badge_bg);
-                                        ui.painter().text(
-                                            badge_rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            format!("{}·{}", i + 1, element_short_tag_tr(doc.elements[i].art_tag_id)),
-                                            if is_active { bold_font(9.5) } else { regular_font(9.5) },
-                                            badge_fg,
-                                        );
-
-                                        let (border_col, border_w) = if is_active {
-                                            (colors::WIN_BLUE, 2.0_f32)
-                                        } else if resp.hovered() {
-                                            (colors::WIN_BLUE, 1.3_f32)
-                                        } else if is_visible {
-                                            (Color32::from_rgb(0x93, 0xC5, 0xFD), 1.2_f32)
-                                        } else {
-                                            (colors::BORDER_DARK, 1.0_f32)
-                                        };
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            CornerRadius::same(4),
-                                            Stroke::new(border_w, border_col),
-                                            StrokeKind::Inside,
-                                        );
-
-                                        if resp.clicked() {
-                                            if state.selected_elem == i && elem_count > 1 {
-                                                // Toggle between single selected element and all elements visible
-                                                state.all_elements_selected = !state.all_elements_selected;
-                                            } else {
-                                                if state.selected_elem != i {
-                                                    crate::ui::grid_table::flush_active_grid_edit(doc, undo, state);
-                                                    let old_idx = state.selected_elem;
-                                                    ui.ctx().data_mut(|d| {
-                                                        d.remove::<String>(ui.make_persistent_id(("studio_elem_name", old_idx)));
-                                                    });
-                                                }
-                                                state.selected_elem = i;
-                                                state.all_elements_selected = false;
-                                                state.editing_cell = None;
-                                                if doc.elements[i].mirrored {
-                                                    state.active_table_side = LineSide::Left;
-                                                    state.right_panel_collapsed = true;
-                                                    if matches!(
-                                                        state.table_mode,
-                                                        TableMode::RightLines | TableMode::RightMarkers
-                                                    ) {
-                                                        state.table_mode = TableMode::LeftLines;
-                                                    }
-                                                } else {
-                                                    state.right_panel_collapsed = false;
-                                                }
-                                                let active_len = if state.table_mode.is_markers() {
-                                                    match state.table_mode.side() {
-                                                        LineSide::Left => doc.elements[i].left_points.len(),
-                                                        LineSide::Right => doc.elements[i].right_points.len(),
-                                                    }
-                                                } else {
-                                                    doc.elements[i].lines(state.table_mode.side()).len()
-                                                };
-                                                if active_len > 0 {
-                                                    state.select_single_row(0);
-                                                    state.focused_cell = Some((0, 2));
-                                                } else {
-                                                    state.selected_rows.clear();
-                                                    state.focused_cell = None;
-                                                }
+                                        state.selected_elem = i;
+                                        state.all_elements_selected = false;
+                                        state.editing_cell = None;
+                                        if doc.elements[i].mirrored {
+                                            state.active_table_side = LineSide::Left;
+                                            state.right_panel_collapsed = true;
+                                            if matches!(
+                                                state.table_mode,
+                                                TableMode::RightLines | TableMode::RightMarkers
+                                            ) {
+                                                state.table_mode = TableMode::LeftLines;
                                             }
+                                        } else {
+                                            state.right_panel_collapsed = false;
                                         }
+                                        let active_len = if state.table_mode.is_markers() {
+                                            match state.table_mode.side() {
+                                                LineSide::Left => doc.elements[i].left_points.len(),
+                                                LineSide::Right => doc.elements[i].right_points.len(),
+                                            }
+                                        } else {
+                                            doc.elements[i].lines(state.table_mode.side()).len()
+                                        };
+                                        if active_len > 0 {
+                                            state.select_single_row(0);
+                                            state.focused_cell = Some((0, 2));
+                                        } else {
+                                            state.selected_rows.clear();
+                                            state.focused_cell = None;
+                                        }
+                                    }
+                                }
                             }
                         });
                     });
@@ -892,6 +887,7 @@ pub fn show_elements_strip(
                     if sync_mirror {
                         sync_mirrored_right_lines(doc, elem_idx);
                     }
+                    state.needs_auto_preview = true;
                 }
                 if let Some(new_name) = pending_name {
                     undo.push(tr_en("Eleman adı", "Element name"), doc);
@@ -899,6 +895,7 @@ pub fn show_elements_strip(
                         el.name = new_name;
                         doc.dirty = true;
                     }
+                    state.needs_auto_preview = true;
                 }
                 if let Some(y_ref) = pending_y_ref {
                     undo.push(tr_en("Referans çizgisi", "Reference line"), doc);
@@ -906,6 +903,7 @@ pub fn show_elements_strip(
                         el.y_ref_line = y_ref;
                         doc.dirty = true;
                     }
+                    state.needs_auto_preview = true;
                 }
 
                 if let Some(sign) = pending_offset_x_sign {
@@ -926,6 +924,7 @@ pub fn show_elements_strip(
                         }
                         doc.dirty = true;
                     }
+                    state.needs_auto_preview = true;
                 }
                 if let Some(sign) = pending_offset_x_base_sign {
                     undo.push(
@@ -948,6 +947,7 @@ pub fn show_elements_strip(
                         }
                         doc.dirty = true;
                     }
+                    state.needs_auto_preview = true;
                 }
                 if let Some(v) = pending_offset_x {
                     undo.push(tr_en("Orta eksen", "Center axis"), doc);
@@ -962,6 +962,7 @@ pub fn show_elements_strip(
                         }
                         doc.dirty = true;
                     }
+                    state.needs_auto_preview = true;
                 }
                 if let Some(v) = pending_offset_x_base {
                     undo.push(
@@ -979,18 +980,25 @@ pub fn show_elements_strip(
                         }
                         doc.dirty = true;
                     }
+                    state.needs_auto_preview = true;
                 }
                 if let Some(v) = pending_y_bottom {
                     let snap = doc.clone();
                     match set_element_distance_from_bottom(doc, elem_idx, v, is_mm_mode) {
-                        Ok(()) => undo.push(tr_en("y mesafesi", "y distance"), &snap),
+                        Ok(()) => {
+                            undo.push(tr_en("y mesafesi", "y distance"), &snap);
+                            state.needs_auto_preview = true;
+                        }
                         Err(e) => state.set_status(e, true),
                     }
                 }
                 if let Some(v) = pending_y_top {
                     let snap = doc.clone();
                     match set_element_distance_from_top(doc, elem_idx, v, is_mm_mode) {
-                        Ok(()) => undo.push(tr_en("y mesafesi", "y distance"), &snap),
+                        Ok(()) => {
+                            undo.push(tr_en("y mesafesi", "y distance"), &snap);
+                            state.needs_auto_preview = true;
+                        }
                         Err(e) => state.set_status(e, true),
                     }
                 }
