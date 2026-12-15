@@ -10,17 +10,16 @@ jobs:
       - name: Dosyalari Al
         uses: actions/checkout@v4
 
-      - name: Rust Kur
-        uses: dtolnay/rust-toolchain@stable
+      - name: Guncel Rust Kur
+        shell: pwsh
+        run: |
+          rustup update stable
+          rustup default stable
 
       - name: Rust EXE Olustur
         shell: pwsh
         run: |
           $cargoFile = Get-ChildItem -Recurse -Filter "Cargo.toml" | Select-Object -First 1
-          if (-not $cargoFile) {
-            Write-Error "Cargo.toml dosyasi bulunamadi!"
-            exit 1
-          }
           Set-Location $cargoFile.DirectoryName
           cargo build --release
 
