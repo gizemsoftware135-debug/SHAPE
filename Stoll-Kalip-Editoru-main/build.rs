@@ -83,7 +83,7 @@ fn main() {
            BEGIN\r\n\
              BLOCK \"040904B0\"\r\n\
              BEGIN\r\n\
-               VALUE \"CompanyName\", \"İsa Yücel\"\r\n\
+               VALUE \"CompanyName\", \"İsa \"\r\n\
                VALUE \"FileDescription\", \"Stoll .shp / .shv Kalıp Editörü\"\r\n\
                VALUE \"FileVersion\", \"{pkg_ver}\"\r\n\
                VALUE \"InternalName\", \"Stoll_Kalip_Editoru\"\r\n\
