@@ -1,4 +1,4 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1666,6 +1666,38 @@ impl KalipEditorApp {
                                 false,
                             );
                         }
+                    }
+                }
+                AppAction::SwapLeftRightAll => {
+                    // Toplu: aynalaması kapalı tüm elemanlarda sırayla (orijinal yöntemle) değiştir.
+                    self.state.editing_cell = None;
+                    self.push_undo(tr_en("Tümünde sol-sağ değiştir", "Swap Left-Right (all)"));
+                    let mut count = 0usize;
+                    for i in 0..self.doc.elements.len() {
+                        if !self.doc.elements[i].mirrored && swap_left_right(&mut self.doc, i) {
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        self.state.set_status(
+                            format!(
+                                "{} {}",
+                                count,
+                                tr_en(
+                                    "elemanın sol ve sağ tarafı değiştirildi.",
+                                    "elements had left and right sides swapped.",
+                                )
+                            ),
+                            false,
+                        );
+                    } else {
+                        self.state.set_status(
+                            tr_en(
+                                "Değiştirilecek (aynalaması kapalı) eleman yok.",
+                                "No non-mirrored elements to swap.",
+                            ),
+                            false,
+                        );
                     }
                 }
                 AppAction::AddElement => {
