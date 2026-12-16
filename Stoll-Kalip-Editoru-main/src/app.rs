@@ -5379,7 +5379,6 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
         .inner_margin(Margin::same(8));
 
     if !open {
-        // Kapalıyken yalnızca ince bir açma şeridi
         egui::SidePanel::right("yan_menu_kapali")
             .exact_width(36.0)
             .resizable(false)
@@ -5416,8 +5415,17 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
                     let green = Color32::from_rgb(0x16, 0x8A, 0x45);
                     let orange = Color32::from_rgb(0xC2, 0x5E, 0x0C);
                     let gray = Color32::from_rgb(0x47, 0x55, 0x69);
+                    let teal = Color32::from_rgb(0x0F, 0x76, 0x6E);
                     let edit = !compare_active;
 
+                    if side_button(
+                        ui,
+                        tr_en("Tüm Elemanları Göster", "Show All Elements"),
+                        teal,
+                        edit,
+                    ) {
+                        actions.push(AppAction::SelectAllElements);
+                    }
                     if side_button(ui, tr_en("Hesap Makinesi", "Calculator"), orange, true) {
                         open_calculator();
                     }
@@ -5454,6 +5462,7 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
 
     ctx.data_mut(|d| d.insert_temp(open_id, open));
 }
+
 
 /// Yan menü için renkli, büyük buton.
 fn side_button(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> bool {
