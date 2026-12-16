@@ -5418,15 +5418,7 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
                     let teal = Color32::from_rgb(0x0F, 0x76, 0x6E);
                     let edit = !compare_active;
 
-                    if side_button(
-                        ui,
-                        tr_en("Tüm Elemanları Göster", "Show All Elements"),
-                        teal,
-                        edit,
-                    ) {
-                        actions.push(AppAction::SelectAllElements);
-                    }
-                    if side_button(ui, tr_en("Hesap Makinesi", "Calculator"), orange, true) {
+                      if side_button(ui, tr_en("Hesap Makinesi", "Calculator"), red, true) {
                         open_calculator();
                     }
                     if side_button(ui, tr_en("Yeni Kalıp", "New Shape"), blue, true) {
@@ -5450,7 +5442,15 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
                     if side_button(ui, tr_en("Sol-Sağ İlmek (Tümü)", "Swap L-R (All)"), orange, edit) {
                         actions.push(AppAction::SwapLeftRightAll);
                     }
-                    if side_button(ui, tr_en("Kapat", "Close"), gray, true) {
+                    if side_button(
+                        ui,
+                        tr_en("Tüm Elemanları Göster", "Show All Elements"),
+                        teal,
+                        edit,
+                    ) {
+                        actions.push(AppAction::SelectAllElements);
+                    }
+                    if side_button(ui, tr_en("Kapat", "Close"), orange, true) {
                         actions.push(AppAction::Exit);
                     }
                     if side_button(ui, tr_en("Hakkında", "About"), gray, true) {
@@ -5462,7 +5462,6 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
 
     ctx.data_mut(|d| d.insert_temp(open_id, open));
 }
-
 
 /// Yan menü için renkli, büyük buton.
 fn side_button(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> bool {
