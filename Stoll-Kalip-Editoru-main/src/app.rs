@@ -1742,8 +1742,8 @@ impl KalipEditorApp {
                         }
                     }
                 }
-                AppAction::SelectAllElements => {
-                    self.state.all_elements_selected = !self.state.all_elements_selected;
+              AppAction::SelectAllElements => {
+                    self.state.all_elements_selected = true;
                 }
                 AppAction::OpenNecklineProps => {
                     self.state.neckline_props_open = true;
