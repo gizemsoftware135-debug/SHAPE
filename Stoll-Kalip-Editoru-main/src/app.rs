@@ -5439,6 +5439,12 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
                     if side_button(ui, tr_en("İleri Al", "Redo"), gray, edit) {
                         actions.push(AppAction::Redo);
                     }
+                    if side_button(ui, tr_en("Hepsini Değiştir", "Swap All"), orange, edit) {
+                        actions.push(AppAction::SwapLeftRightAll);
+                    }
+                    if side_button(ui, tr_en("Kapat", "Close"), gray, edit) {
+                        actions.push(AppAction::CloseActiveDoc);
+                    }
                     if side_button(ui, tr_en("Hakkında", "About"), gray, true) {
                         actions.push(AppAction::ShowAbout);
                     }
