@@ -5369,6 +5369,187 @@ impl KalipEditorApp {
     }
 }
 
+/// Sağdaki görsel yan menü: analog saat, dijital saat, tarih ve büyük butonlar.
+fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<AppAction>) {
+    let open_id = egui::Id::new("yan_menu_acik");
+    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(true));
+    let frame = Frame::NONE
+        .fill(card_bg())
+        .stroke(Stroke::new(1.0_f32, colors::BORDER_MID))
+        .inner_margin(Margin::same(8));
+
+    if !open {
+        // Kapalıyken yalnızca ince bir açma şeridi
+        egui::SidePanel::right("yan_menu_kapali")
+            .exact_width(36.0)
+            .resizable(false)
+            .frame(frame)
+            .show(ctx, |ui| {
+                if ui
+                    .button("<<")
+                    .on_hover_text(tr_en("Yan menüyü aç", "Open side menu"))
+                    .clicked()
+                {
+                    open = true;
+                }
+            });
+    } else {
+        egui::SidePanel::right("yan_menu_panel")
+            .exact_width(210.0)
+            .resizable(false)
+            .frame(frame)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    if ui
+                        .button(">>")
+                        .on_hover_text(tr_en("Yan menüyü kapat", "Close side menu"))
+                        .clicked()
+                    {
+                        open = false;
+                    }
+
+                    side_clock(ui);
+                    ui.separator();
+
+                    let blue = Color32::from_rgb(0x25, 0x63, 0xEB);
+                    let green = Color32::from_rgb(0x16, 0x8A, 0x45);
+                    let orange = Color32::from_rgb(0xC2, 0x5E, 0x0C);
+                    let gray = Color32::from_rgb(0x47, 0x55, 0x69);
+                    let edit = !compare_active;
+
+                    if side_button(ui, tr_en("Hesap Makinesi", "Calculator"), orange, true) {
+                        open_calculator();
+                    }
+                    if side_button(ui, tr_en("Yeni Kalıp", "New Shape"), blue, true) {
+                        actions.push(AppAction::NewFile);
+                    }
+                    if side_button(ui, tr_en("Kalıp Aç (.shp)", "Open Shape (.shp)"), blue, true) {
+                        actions.push(AppAction::OpenShp);
+                    }
+                    if side_button(ui, tr_en("Kaydet", "Save"), green, edit) {
+                        actions.push(AppAction::Save);
+                    }
+                    if side_button(ui, tr_en("Farklı Kaydet", "Save As"), green, edit) {
+                        actions.push(AppAction::SaveAs);
+                    }
+                    if side_button(ui, tr_en("Geri Al", "Undo"), gray, edit) {
+                        actions.push(AppAction::Undo);
+                    }
+                    if side_button(ui, tr_en("İleri Al", "Redo"), gray, edit) {
+                        actions.push(AppAction::Redo);
+                    }
+                    if side_button(ui, tr_en("Hakkında", "About"), gray, true) {
+                        actions.push(AppAction::ShowAbout);
+                    }
+                });
+            });
+    }
+
+    ctx.data_mut(|d| d.insert_temp(open_id, open));
+}
+
+/// Yan menü için renkli, büyük buton.
+fn side_button(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> bool {
+    let button = egui::Button::new(
+        egui::RichText::new(label)
+            .font(bold_font(14.0))
+            .color(Color32::WHITE),
+    )
+    .fill(fill)
+    .corner_radius(ui_radius(8))
+    .min_size(vec2(ui.available_width(), 40.0));
+    ui.add_enabled(enabled, button).clicked()
+}
+
+/// Analog kadran, dijital saat ve tarih (Türkiye saati, UTC+3).
+fn side_clock(ui: &mut egui::Ui) {
+    ui.ctx().request_repaint_after(Duration::from_millis(500));
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+        + 3 * 3600;
+    let (hour, minute, second) = (now % 86400 / 3600, now % 3600 / 60, now % 60);
+
+    // Gün sayısından takvim tarihi
+    let days = (now / 86400) as i64;
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+
+    let day_name = match (days + 4) % 7 {
+        0 => tr_en("PAZAR", "SUNDAY"),
+        1 => tr_en("PAZARTESİ", "MONDAY"),
+        2 => tr_en("SALI", "TUESDAY"),
+        3 => tr_en("ÇARŞAMBA", "WEDNESDAY"),
+        4 => tr_en("PERŞEMBE", "THURSDAY"),
+        5 => tr_en("CUMA", "FRIDAY"),
+        _ => tr_en("CUMARTESİ", "SATURDAY"),
+    };
+
+    ui.vertical_centered(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(160.0, 160.0), egui::Sense::hover());
+        let painter = ui.painter();
+        let c = rect.center();
+        let at = |turn: f32, len: f32| {
+            let a = turn * std::f32::consts::TAU;
+            egui::pos2(c.x + a.sin() * len, c.y - a.cos() * len)
+        };
+
+        painter.circle_filled(c, 78.0, colors::WIN_BLUE);
+        painter.circle_filled(c, 72.0, Color32::WHITE);
+        for n in 1..=12 {
+            painter.text(
+                at(n as f32 / 12.0, 58.0),
+                egui::Align2::CENTER_CENTER,
+                n.to_string(),
+                bold_font(11.0),
+                Color32::BLACK,
+            );
+        }
+
+        let s_turn = second as f32 / 60.0;
+        let m_turn = (minute as f32 + s_turn) / 60.0;
+        let h_turn = ((hour % 12) as f32 + m_turn) / 12.0;
+        painter.line_segment([c, at(h_turn, 34.0)], Stroke::new(5.0_f32, Color32::BLACK));
+        painter.line_segment([c, at(m_turn, 49.0)], Stroke::new(3.0_f32, Color32::BLACK));
+        painter.line_segment([c, at(s_turn, 62.0)], Stroke::new(1.5_f32, Color32::RED));
+        painter.circle_filled(c, 4.0, Color32::RED);
+
+        ui.label(
+            egui::RichText::new(format!("{hour:02}:{minute:02}:{second:02}"))
+                .font(bold_font(30.0))
+                .color(colors::TEXT_BLACK),
+        );
+        ui.label(
+            egui::RichText::new(day_name)
+                .font(bold_font(16.0))
+                .color(colors::WIN_BLUE),
+        );
+        ui.label(
+            egui::RichText::new(format!("{day:02}.{month:02}.{year}"))
+                .font(bold_font(16.0))
+                .color(colors::TEXT_SECONDARY),
+        );
+    });
+}
+
+fn open_calculator() {
+    #[cfg(target_os = "windows")]
+    let program = "calc.exe";
+    #[cfg(not(target_os = "windows"))]
+    let program = "gnome-calculator";
+    let _ = std::process::Command::new(program).spawn();
+}
+
 impl eframe::App for KalipEditorApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         let bg = chrome_bg();
@@ -5640,6 +5821,9 @@ impl eframe::App for KalipEditorApp {
                 });
         }
 
+        // ── Sağ Yan Menü: görsel saat + büyük butonlar ─────────────────────────
+        show_side_menu(ctx, self.compare.active, &mut actions);
+
         if self.compare.active {
             let cmp_actions = show_compare_view(ctx, &mut self.compare);
             for ca in cmp_actions {
@@ -5659,7 +5843,7 @@ impl eframe::App for KalipEditorApp {
             s.interaction.tooltip_delay = 0.05;
         });
         let screen_w = ctx.screen_rect().width();
-        let max_left_w = (screen_w - 340.0).max(260.0);
+        let max_left_w = (ctx.available_rect().width() - 340.0).max(260.0);
         let default_left_w = self
             .state
             .user_settings
