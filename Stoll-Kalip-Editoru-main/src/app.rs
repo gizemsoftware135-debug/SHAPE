@@ -5592,13 +5592,20 @@ impl KalipEditorApp {
                 // Süre dolana kadar alttaki butonlara tıklanmasını engeller.
                 ui.allocate_response(ekran.size(), egui::Sense::click_and_drag());
                 let boyut = (ekran.width() * 0.22).min(ekran.height() * 0.5).clamp(48.0, 320.0);
-                ui.painter().rect_filled(ekran, CornerRadius::ZERO, card_bg());
+                ui.painter().rect_filled(ekran, CornerRadius::ZERO, Color32::from_rgb(65, 105, 225)); // Royal Blue
                 ui.painter().text(
                     ekran.center(),
-                    egui::Align2::CENTER_CENTER,
+                    egui::Align2::CENTER_BOTTOM,
                     "STOLL",
                     bold_font(boyut),
-                    ui.visuals().text_color(),
+                    Color32::WHITE,
+                );
+                ui.painter().text(
+                    ekran.center(),
+                    egui::Align2::CENTER_TOP,
+                    "SHAPE",
+                    bold_font(boyut * 0.5),
+                    Color32::WHITE,
                 );
             });
 
