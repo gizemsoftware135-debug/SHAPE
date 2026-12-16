@@ -254,6 +254,9 @@ pub struct KalipEditorApp {
     pending_file_dialog_action: Option<AppAction>,
     pending_after_focus_flush: Option<AppAction>,
     last_ipc_poll: Instant,
+    /// Açılış ekranının ilk çizildiği an.
+    splash_start: Option<Instant>,
+    splash_done: bool,
 }
 
 impl KalipEditorApp {
@@ -472,6 +475,8 @@ impl KalipEditorApp {
             pending_file_dialog_action: None,
             pending_after_focus_flush: None,
             last_ipc_poll: Instant::now(),
+            splash_start: None,
+            splash_done: false,
         }
     }
 
@@ -5564,6 +5569,44 @@ fn open_calculator() {
     let _ = std::process::Command::new(program).spawn();
 }
 
+impl KalipEditorApp {
+    /// Açılışta pencerenin ortasında 5 saniye büyük "STOLL" yazısı gösterir.
+    fn show_splash(&mut self, ctx: &egui::Context) {
+        // Otomatik ekran görüntüsü modunda açılış ekranı gösterilmez.
+        if self.splash_done || self.capture.is_some() {
+            return;
+        }
+        let sure = Duration::from_secs(5);
+        let gecen = self.splash_start.get_or_insert_with(Instant::now).elapsed();
+        if gecen >= sure {
+            self.splash_done = true;
+            ctx.request_repaint();
+            return;
+        }
+
+        let ekran = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("stoll_splash"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(ekran.min)
+            .show(ctx, |ui| {
+                // Süre dolana kadar alttaki butonlara tıklanmasını engeller.
+                ui.allocate_response(ekran.size(), egui::Sense::click_and_drag());
+                let boyut = (ekran.width() * 0.22).min(ekran.height() * 0.5).clamp(48.0, 320.0);
+                ui.painter().rect_filled(ekran, CornerRadius::ZERO, card_bg());
+                ui.painter().text(
+                    ekran.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "STOLL",
+                    bold_font(boyut),
+                    ui.visuals().text_color(),
+                );
+            });
+
+        // Kullanıcı hiçbir şeye dokunmasa da süre sonunda ekran yenilensin.
+        ctx.request_repaint_after(sure - gecen);
+    }
+}
+
 impl eframe::App for KalipEditorApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         let bg = chrome_bg();
@@ -6031,6 +6074,9 @@ impl eframe::App for KalipEditorApp {
         if self.capture.is_some() {
             self.step_capture_sequence(ctx);
         }
+
+        // En son çizilir ki her şeyin üstünde görünsün.
+        self.show_splash(ctx);
     }
 }
 
