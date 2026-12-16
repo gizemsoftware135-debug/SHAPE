@@ -1130,52 +1130,40 @@ pub fn show_toolbar(
                     actions.push(AppAction::ShowAbout);
                 }
 
-                // ── Hakkında Yanında: Hesap Makinesi + Altında Saat/Tarih/Gün Formu
+                // ── Hakkında Yanında: Hesap Makinesi + Saat/Tarih/Gün Formu
                 let clock_state_id = egui::Id::new("clock_date_form_open_state");
                 let mut clock_open = ui
                     .ctx()
                     .data(|d| d.get_temp::<bool>(clock_state_id).unwrap_or(false));
 
-                let calc_rect = ui
-                    .vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                // Hesap Makinesi ve Saat/Tarih: yan yana, aynı boyutta
+                if studio_icon_chip(
+                    ui,
+                    ChipIcon::Glyph(StudioGlyph::Info),
+                    tr_en("Hesap Makinesi", "Calculator"),
+                    tr_en("Sistem hesap makinesini aç", "Open system calculator"),
+                    false,
+                    true,
+                ) {
+                    open_system_calculator();
+                }
 
-                        if studio_icon_chip(
-                            ui,
-                            ChipIcon::Glyph(StudioGlyph::Info),
-                            tr_en("Hesap Makinesi", "Calculator"),
-                            tr_en("Sistem hesap makinesini aç", "Open system calculator"),
-                            false,
-                            true,
-                        ) {
-                            open_system_calculator();
-                        }
+                // Saat formunun açılacağı konum (butonun hemen altı)
+                let clock_pos = ui.cursor().left_top();
 
-                        let clock_clicked = ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(tr_en("Saat ve Tarih", "Clock & Date"))
-                                        .font(regular_font(10.0))
-                                        .color(if clock_open {
-                                            colors::WIN_BLUE
-                                        } else {
-                                            colors::TEXT_SECONDARY
-                                        }),
-                                )
-                                .small(),
-                            )
-                            .on_hover_text(tr_en(
-                                "Büyük saat, tarih ve gün formunu aç/kapat",
-                                "Toggle large clock, date and day form",
-                            ))
-                            .clicked();
-
-                        if clock_clicked {
-                            clock_open = !clock_open;
-                        }
-                    })
-                    .response
-                    .rect;
+                if studio_icon_chip(
+                    ui,
+                    ChipIcon::Clock,
+                    tr_en("Saat ve Tarih", "Clock & Date"),
+                    tr_en(
+                        "Büyük saat, tarih ve gün formunu aç/kapat",
+                        "Toggle large clock, date and day form",
+                    ),
+                    clock_open,
+                    true,
+                ) {
+                    clock_open = !clock_open;
+                }
 
                 if clock_open {
                     ui.ctx()
@@ -1210,7 +1198,7 @@ pub fn show_toolbar(
                     let mut win_open = clock_open;
                     egui::Window::new(tr_en("Saat, Tarih ve Gün", "Time, Date & Day"))
                         .id(egui::Id::new("hesap_makinesi_alti_saat_tarih_formu"))
-                        .default_pos(egui::pos2(calc_rect.left(), calc_rect.bottom() + 6.0))
+                        .default_pos(egui::pos2(clock_pos.x, clock_pos.y + 30.0))
                         .collapsible(false)
                         .resizable(false)
                         .open(&mut win_open)
@@ -1287,6 +1275,7 @@ fn civil_from_days(days: i64) -> (i32, u32, u32, usize) {
 enum ChipIcon {
     Bitmap(IconKind),
     Glyph(StudioGlyph),
+    Clock,
 }
 
 fn toolbar_micro_icon(ui: &mut Ui, kind: IconKind, size: f32) {
@@ -1339,6 +1328,7 @@ fn studio_icon_only_btn(
     match icon {
         ChipIcon::Bitmap(ic) => paint_icon(painter, ic_rect, ic, enabled),
         ChipIcon::Glyph(gl) => paint_studio_glyph(painter, ic_rect, gl, glyph_col),
+        ChipIcon::Clock => paint_clock_icon(painter, ic_rect, glyph_col),
     }
 
     let clicked = enabled && resp.clicked();
@@ -1411,6 +1401,14 @@ fn studio_icon_chip(
             paint_studio_glyph(painter, ic_rect, gl, text_col);
             ic_rect.right() + 4.0
         }
+        ChipIcon::Clock => {
+            let ic_rect = Rect::from_min_size(
+                egui::pos2(rect.left() + 6.0, rect.center().y - 7.0),
+                vec2(14.0, 14.0),
+            );
+            paint_clock_icon(painter, ic_rect, text_col);
+            ic_rect.right() + 4.0
+        }
     };
     painter.galley(
         egui::pos2(text_x, rect.center().y - galley.size().y * 0.5),
@@ -1423,6 +1421,15 @@ fn studio_icon_chip(
         resp.on_hover_text(tooltip);
     }
     clicked
+}
+
+/// Saat butonu için küçük kadran simgesi.
+fn paint_clock_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let stroke = Stroke::new(1.3_f32, color);
+    painter.circle_stroke(c, rect.width() * 0.45, stroke);
+    painter.line_segment([c, egui::pos2(c.x, c.y - 4.0)], stroke);
+    painter.line_segment([c, egui::pos2(c.x + 3.0, c.y)], stroke);
 }
 
 fn studio_flashing_update_alert(ui: &mut Ui, tag: &str) -> bool {
