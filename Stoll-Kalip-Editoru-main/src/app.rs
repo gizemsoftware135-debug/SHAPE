@@ -5600,11 +5600,58 @@ impl KalipEditorApp {
                     bold_font(boyut),
                     Color32::WHITE,
                 );
-                ui.painter().text(
+                let yazi = ui.painter().text(
                     ekran.center(),
                     egui::Align2::CENTER_TOP,
                     "SHAPE",
                     bold_font(boyut * 0.5),
+                    Color32::WHITE,
+                );
+
+                // SHAPE yazısının yanına kalıp (kazak bedeni) ikonu.
+                let b = yazi.height() * 0.75;
+                let sol_ust = egui::pos2(yazi.right() + b * 0.3, yazi.center().y - b * 0.5);
+                let noktalar: Vec<egui::Pos2> = [
+                    (0.00, 1.00), // etek sol
+                    (0.00, 0.45), // kol evi sol
+                    (0.15, 0.30),
+                    (0.15, 0.08), // omuz sol
+                    (0.35, 0.00), // yaka
+                    (0.42, 0.14),
+                    (0.58, 0.14),
+                    (0.65, 0.00),
+                    (0.85, 0.08), // omuz sağ
+                    (0.85, 0.30),
+                    (1.00, 0.45), // kol evi sağ
+                    (1.00, 1.00), // etek sağ
+                ]
+                .iter()
+                .map(|&(x, y)| sol_ust + vec2(x * b, y * b))
+                .collect();
+                let cizgi = Stroke::new((b * 0.05).max(2.0), Color32::WHITE);
+                for &nokta in &noktalar {
+                    ui.painter().circle_filled(nokta, cizgi.width * 0.9, Color32::WHITE);
+                }
+                ui.painter().add(egui::Shape::closed_line(noktalar, cizgi));
+
+                // Kenarlara beyaz kontur (çerçeve).
+                let cerceve = ekran.shrink(16.0);
+                ui.painter().add(egui::Shape::closed_line(
+                    vec![
+                        cerceve.left_top(),
+                        cerceve.right_top(),
+                        cerceve.right_bottom(),
+                        cerceve.left_bottom(),
+                    ],
+                    Stroke::new(6.0, Color32::WHITE),
+                ));
+
+                // Sağ alt köşeye firma adı.
+                ui.painter().text(
+                    cerceve.right_bottom() - vec2(20.0, 16.0),
+                    egui::Align2::RIGHT_BOTTOM,
+                    "GİZEM YAZILIM",
+                    bold_font((boyut * 0.12).max(16.0)),
                     Color32::WHITE,
                 );
             });
