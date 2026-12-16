@@ -7,6 +7,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Hatalari Kontrol Et
-        working-directory: ./tests
-        run: cargo check
+      - name: Klasorleri Listele ve Kontrol Et
+        shell: pwsh
+        run: |
+          Write-Host "Depodaki Dosya ve Klasorler:"
+          Get-ChildItem -Recurse -Depth 2 | Select-Object FullName
+          
+          $cargoFile = Get-ChildItem -Filter "Cargo.toml" -Recurse | Select-Object -First 1
+          if ($cargoFile) {
+            Write-Host "Cargo.toml bulundu: $($cargoFile.DirectoryName)"
+            Set-Location $cargoFile.DirectoryName
+            cargo check
+          } else {
+            Write-Error "Bu depoda hic Cargo.toml dosyasi bulunamadi! Yukaridaki dosya listesini kontrol edin."
+          }
