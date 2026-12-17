@@ -5549,6 +5549,14 @@ fn show_olcu_window(ctx: &egui::Context) {
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(ctx.screen_rect().center())
         .show(ctx, |ui| {
+            ui.label(
+                egui::RichText::new(tr_en(
+                    "CM ve MAY kutularına yazın.\nMAY/2 ve 1 CM otomatik hesaplanır.",
+                    "Type in the CM and STITCH boxes.\nSTITCH/2 and 1 CM are calculated.",
+                ))
+                .font(bold_font(13.0)),
+            );
+            ui.separator();
             egui::Grid::new("olcu_tablosu")
                 .spacing(vec2(6.0, 6.0))
                 .show(ui, |ui| {
