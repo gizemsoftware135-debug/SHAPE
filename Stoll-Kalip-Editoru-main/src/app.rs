@@ -5762,24 +5762,26 @@ changed
 }
 /// "Ölçü" formu: 14GG EN/BOY oranları ve parça ölçüleri otomatik hesaplanır.
 fn show_olcu_window(ctx: &egui::Context) {
-let open_id = egui::Id::new("olcu_formu_acik");
-let mut open = ctx.data(|d| d.get_temp::(open_id).unwrap_or(false));
-if !open {
-return;
-}
-let values_id = egui::Id::new("olcu_formu_degerler");
-let error_id = egui::Id::new("olcu_formu_hata");
-let mut error = ctx.data(|d| d.get_temp::(error_id).unwrap_or_default());
-let mut values = match ctx.data(|d| d.get_temp::(values_id)) {
-Some(values) => values,
-None => match load_olcu_values() {
-Ok(values) => values,
-Err(err) => {
-error = format!("{}: {err}", tr_en("Kayıt okunamadı", "Could not load"));
-OlcuValues::default()
-}
-},
-};
+    let open_id = egui::Id::new("olcu_formu_acik");
+    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    if !open {
+        return;
+    }
+
+    let values_id = egui::Id::new("olcu_formu_degerler");
+    let error_id = egui::Id::new("olcu_formu_hata");
+    let mut error = ctx.data(|d| d.get_temp::<String>(error_id).unwrap_or_default());
+    let mut values = match ctx.data(|d| d.get_temp::<OlcuValues>(values_id)) {
+        Some(values) => values,
+        None => match load_olcu_values() {
+            Ok(values) => values,
+            Err(err) => {
+                error = format!("{}: {err}", tr_en("Kayıt okunamadı", "Could not load"));
+                OlcuValues::default()
+            }
+        },
+    };
+
 let mut changed = false;
 egui::Window::new(tr_en("Ölçü (14GG)", "Measure (14GG)"))
 .id(egui::Id::new("olcu_formu"))
@@ -5826,8 +5828,8 @@ fn side_m1_default_editor(
     let open_id = egui::Id::new("side_m1_window_open");
     let cache_id = egui::Id::new("side_m1_installs_cache");
     let ctx = ui.ctx().clone();
-    let mut error = ctx.data(|d| d.get_temp::<String>(error_id).unwrap_or_default());
-let mut values = match ctx.data(|d| d.get_temp::<OlcuValues>(values_id)) {
+    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+
 
 
     if side_button(
