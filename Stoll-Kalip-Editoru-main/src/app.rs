@@ -5516,8 +5516,8 @@ fn show_side_menu(
 /// Ölçü formundaki kalınlıklar.
 const OLCU_GAUGES: [&str; 8] = ["3G", "5G", "7G", "10G", "12G", "14G", "16G", "18G"];
 
-/// Bir kalınlığın değerleri: [EN CM, EN MAY, BOY CM, BOY MAY].
-type OlcuValues = [String; 4];
+/// Bir kalınlığın değerleri: [EN CM, EN MAY, BOY CM, BOY MAY, EN GİR CM, BOY GİR CM].
+type OlcuValues = [String; 6];
 
 /// Değerlerin kalıcı olarak saklandığı dosya (Windows: %APPDATA%\StollKalipEditoru\olcu.txt).
 fn olcu_file_path() -> Option<PathBuf> {
@@ -5525,7 +5525,7 @@ fn olcu_file_path() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("StollKalipEditoru").join("olcu.txt"))
 }
 
-/// Her satır: kalınlık;en_cm;en_may;boy_cm;boy_may
+/// Her satır: kalınlık;en_cm;en_may;boy_cm;boy_may;en_gir_cm;boy_gir_cm
 fn load_olcu_values() -> std::io::Result<Vec<OlcuValues>> {
     let mut values = vec![OlcuValues::default(); OLCU_GAUGES.len()];
     let Some(path) = olcu_file_path() else {
@@ -5586,20 +5586,22 @@ fn olcu_gauge_table(ui: &mut egui::Ui, gauge: &str, values: &mut OlcuValues) -> 
             .to_string(),
         None => String::new(),
     };
-    let text = |s: &str| egui::RichText::new(s).font(bold_font(15.0));
+    let text = |s: &str| egui::RichText::new(s).font(bold_font(12.0));
     let mut changed = false;
 
     ui.group(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new(gauge).font(bold_font(18.0)));
             egui::Grid::new(("olcu_tablosu", gauge))
-                .spacing(vec2(6.0, 6.0))
+                .spacing(vec2(4.0, 6.0))
                 .show(ui, |ui| {
                     ui.label("");
                     ui.label(text("CM"));
-                    ui.label(text(tr_en("MAY", "STITCH")));
-                    ui.label(text(tr_en("MAY/2", "STITCH/2")));
+                    ui.label(text(tr_en("MAY", "ST")));
+                    ui.label(text(tr_en("MAY/2", "ST/2")));
                     ui.label(text("1 CM"));
+                    ui.label(text(tr_en("GİR CM", "IN CM")));
+                    ui.label(text(tr_en("SONUÇ", "RESULT")));
                     ui.end_row();
 
                     let rows = [
@@ -5631,8 +5633,8 @@ fn olcu_gauge_table(ui: &mut egui::Ui, gauge: &str, values: &mut OlcuValues) -> 
                             changed |= ui
                                 .add(
                                     egui::TextEdit::singleline(&mut values[index])
-                                        .desired_width(70.0)
-                                        .font(bold_font(16.0))
+                                        .desired_width(44.0)
+                                        .font(bold_font(14.0))
                                         .text_color(color)
                                         .background_color(bg),
                                 )
@@ -5646,12 +5648,35 @@ fn olcu_gauge_table(ui: &mut egui::Ui, gauge: &str, values: &mut OlcuValues) -> 
                         for result in [half, per_cm] {
                             ui.add(
                                 egui::TextEdit::singleline(&mut result.as_str())
-                                    .desired_width(70.0)
-                                    .font(bold_font(16.0))
+                                    .desired_width(44.0)
+                                    .font(bold_font(14.0))
                                     .text_color(Color32::BLACK)
                                     .background_color(Color32::WHITE),
                             );
                         }
+
+                        // Girilen CM için MAY = girilen cm x (MAY / CM).
+                        let gir_index = 4 + row;
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut values[gir_index])
+                                    .desired_width(44.0)
+                                    .font(bold_font(14.0))
+                                    .text_color(Color32::BLACK)
+                                    .background_color(cm_bg),
+                            )
+                            .changed();
+                        let needed = parse(&values[gir_index])
+                            .zip(may.zip(cm))
+                            .map(|(g, (m, c))| (g * m / c).round());
+                        let needed = format(needed);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut needed.as_str())
+                                .desired_width(44.0)
+                                .font(bold_font(14.0))
+                                .text_color(may_color)
+                                .background_color(may_bg),
+                        );
                         ui.end_row();
                     }
                 });
@@ -5694,8 +5719,8 @@ fn show_olcu_window(ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.label(
                 egui::RichText::new(tr_en(
-                    "CM ve MAY kutularına yazın. MAY/2 ve 1 CM otomatik hesaplanır.\nDeğerler otomatik kaydedilir.",
-                    "Type in the CM and STITCH boxes. STITCH/2 and 1 CM are calculated.\nValues are saved automatically.",
+                    "CM ve MAY yazın; GİR CM kutusuna ölçüyü girin, SONUÇ may sayısıdır.\nDeğerler otomatik kaydedilir.",
+                    "Type CM and ST, then a size in IN CM; RESULT is the stitch count.\nValues are saved automatically.",
                 ))
                 .font(bold_font(15.0)),
             );
