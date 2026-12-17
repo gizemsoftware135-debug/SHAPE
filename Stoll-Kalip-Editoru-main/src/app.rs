@@ -5513,18 +5513,64 @@ fn show_side_menu(
     show_olcu_window(ctx);
 }
 
-/// "Ölçü" formu: CM ve MAY girilir; MAY/2 ile 1 CM'ye düşen may otomatik hesaplanır.
-fn show_olcu_window(ctx: &egui::Context) {
-    let open_id = egui::Id::new("olcu_formu_acik");
-    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-    if !open {
-        return;
+/// Ölçü formundaki kalınlıklar.
+const OLCU_GAUGES: [&str; 8] = ["3G", "5G", "7G", "10G", "12G", "14G", "16G", "18G"];
+
+/// Bir kalınlığın değerleri: [EN CM, EN MAY, BOY CM, BOY MAY].
+type OlcuValues = [String; 4];
+
+/// Değerlerin kalıcı olarak saklandığı dosya (Windows: %APPDATA%\StollKalipEditoru\olcu.txt).
+fn olcu_file_path() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
+    Some(PathBuf::from(base).join("StollKalipEditoru").join("olcu.txt"))
+}
+
+/// Her satır: kalınlık;en_cm;en_may;boy_cm;boy_may
+fn load_olcu_values() -> std::io::Result<Vec<OlcuValues>> {
+    let mut values = vec![OlcuValues::default(); OLCU_GAUGES.len()];
+    let Some(path) = olcu_file_path() else {
+        return Ok(values);
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(values),
+        Err(err) => return Err(err),
+    };
+    for line in text.lines() {
+        let mut parts = line.split(';');
+        let gauge = parts.next().unwrap_or("");
+        if let Some(index) = OLCU_GAUGES.iter().position(|g| *g == gauge) {
+            for value in values[index].iter_mut() {
+                *value = parts.next().unwrap_or("").to_string();
+            }
+        }
     }
+    Ok(values)
+}
 
-    // Sıra: [EN CM, EN MAY, BOY CM, BOY MAY]. Form kapatılıp açılınca değerler korunur.
-    let values_id = egui::Id::new("olcu_formu_degerler");
-    let mut values = ctx.data(|d| d.get_temp::<[String; 4]>(values_id).unwrap_or_default());
+fn save_olcu_values(values: &[OlcuValues]) -> std::io::Result<()> {
+    let path = olcu_file_path().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, "APPDATA")
+    })?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text: String = OLCU_GAUGES
+        .iter()
+        .zip(values)
+        .map(|(gauge, v)| {
+            let v = v.clone().map(|s| s.replace(';', ""));
+            format!("{gauge};{}\n", v.join(";"))
+        })
+        .collect();
+    // Önce geçici dosyaya yazılır; yarıda kesilirse eski kayıt bozulmaz.
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, text)?;
+    std::fs::rename(temp, path)
+}
 
+/// Tek bir kalınlığın EN / BOY tablosu. Bir değer değiştiyse `true` döner.
+fn olcu_gauge_table(ui: &mut egui::Ui, gauge: &str, values: &mut OlcuValues) -> bool {
     // Hem "6,4" hem "6.4" yazımı kabul edilir.
     let parse = |text: &str| {
         text.trim()
@@ -5540,34 +5586,20 @@ fn show_olcu_window(ctx: &egui::Context) {
             .to_string(),
         None => String::new(),
     };
+    let text = |s: &str| egui::RichText::new(s).font(bold_font(15.0));
+    let mut changed = false;
 
-    egui::Window::new(tr_en("Ölçü", "Measure"))
-        .id(egui::Id::new("olcu_formu"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.screen_rect().center())
-        .show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new(tr_en(
-                    "CM ve MAY kutularına yazın.\nMAY/2 ve 1 CM otomatik hesaplanır.",
-                    "Type in the CM and STITCH boxes.\nSTITCH/2 and 1 CM are calculated.",
-                ))
-                .font(bold_font(13.0)),
-            );
-            ui.separator();
-            egui::Grid::new("olcu_tablosu")
+    ui.group(|ui| {
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new(gauge).font(bold_font(18.0)));
+            egui::Grid::new(("olcu_tablosu", gauge))
                 .spacing(vec2(6.0, 6.0))
                 .show(ui, |ui| {
-                    let title = |ui: &mut egui::Ui, text: &str| {
-                        ui.label(egui::RichText::new(text).font(bold_font(13.0)));
-                    };
-                    title(ui, "");
-                    title(ui, "CM");
-                    title(ui, tr_en("MAY", "STITCH"));
-                    title(ui, tr_en("MAY/2", "STITCH/2"));
-                    title(ui, "1 CM");
+                    ui.label("");
+                    ui.label(text("CM"));
+                    ui.label(text(tr_en("MAY", "STITCH")));
+                    ui.label(text(tr_en("MAY/2", "STITCH/2")));
+                    ui.label(text("1 CM"));
                     ui.end_row();
 
                     let rows = [
@@ -5587,30 +5619,25 @@ fn show_olcu_window(ctx: &egui::Context) {
                         ),
                     ];
 
-                    for (row, (name, name_bg, cm_bg, may_bg, may_text)) in
+                    for (row, (name, name_bg, cm_bg, may_bg, may_color)) in
                         rows.into_iter().enumerate()
                     {
-                        ui.label(
-                            egui::RichText::new(name)
-                                .font(bold_font(14.0))
-                                .color(Color32::BLACK)
-                                .background_color(name_bg),
-                        );
+                        ui.label(text(name).color(Color32::BLACK).background_color(name_bg));
                         let cm_index = row * 2;
-                        ui.add(
-                            egui::TextEdit::singleline(&mut values[cm_index])
-                                .desired_width(60.0)
-                                .font(bold_font(14.0))
-                                .text_color(Color32::BLACK)
-                                .background_color(cm_bg),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut values[cm_index + 1])
-                                .desired_width(60.0)
-                                .font(bold_font(14.0))
-                                .text_color(may_text)
-                                .background_color(may_bg),
-                        );
+                        for (index, bg, color) in [
+                            (cm_index, cm_bg, Color32::BLACK),
+                            (cm_index + 1, may_bg, may_color),
+                        ] {
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut values[index])
+                                        .desired_width(70.0)
+                                        .font(bold_font(16.0))
+                                        .text_color(color)
+                                        .background_color(bg),
+                                )
+                                .changed();
+                        }
 
                         let cm = parse(&values[cm_index]);
                         let may = parse(&values[cm_index + 1]);
@@ -5619,8 +5646,8 @@ fn show_olcu_window(ctx: &egui::Context) {
                         for result in [half, per_cm] {
                             ui.add(
                                 egui::TextEdit::singleline(&mut result.as_str())
-                                    .desired_width(60.0)
-                                    .font(bold_font(14.0))
+                                    .desired_width(70.0)
+                                    .font(bold_font(16.0))
                                     .text_color(Color32::BLACK)
                                     .background_color(Color32::WHITE),
                             );
@@ -5629,10 +5656,84 @@ fn show_olcu_window(ctx: &egui::Context) {
                     }
                 });
         });
+    });
+    changed
+}
+
+/// "Ölçü" formu: her kalınlık için CM ve MAY girilir, sonuçlar otomatik hesaplanır.
+fn show_olcu_window(ctx: &egui::Context) {
+    let open_id = egui::Id::new("olcu_formu_acik");
+    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    if !open {
+        return;
+    }
+
+    let values_id = egui::Id::new("olcu_formu_degerler");
+    let error_id = egui::Id::new("olcu_formu_hata");
+    let mut error = ctx.data(|d| d.get_temp::<String>(error_id).unwrap_or_default());
+    let mut values = match ctx.data(|d| d.get_temp::<Vec<OlcuValues>>(values_id)) {
+        Some(values) => values,
+        None => match load_olcu_values() {
+            Ok(values) => values,
+            Err(err) => {
+                error = format!("{}: {err}", tr_en("Kayıt okunamadı", "Could not load"));
+                vec![OlcuValues::default(); OLCU_GAUGES.len()]
+            }
+        },
+    };
+    let mut changed = false;
+    let height = (ctx.screen_rect().height() - 100.0).max(200.0);
+
+    egui::Window::new(tr_en("Ölçü", "Measure"))
+        .id(egui::Id::new("olcu_formu"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.screen_rect().center())
+        .show(ctx, |ui| {
+            ui.label(
+                egui::RichText::new(tr_en(
+                    "CM ve MAY kutularına yazın. MAY/2 ve 1 CM otomatik hesaplanır.\nDeğerler otomatik kaydedilir.",
+                    "Type in the CM and STITCH boxes. STITCH/2 and 1 CM are calculated.\nValues are saved automatically.",
+                ))
+                .font(bold_font(15.0)),
+            );
+            if !error.is_empty() {
+                ui.colored_label(Color32::RED, &error);
+            }
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    egui::Grid::new("olcu_kalinliklar")
+                        .spacing(vec2(10.0, 10.0))
+                        .show(ui, |ui| {
+                            for (index, (gauge, row)) in
+                                OLCU_GAUGES.iter().zip(values.iter_mut()).enumerate()
+                            {
+                                changed |= olcu_gauge_table(ui, gauge, row);
+                                // Yan yana iki kalınlık.
+                                if index % 2 == 1 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+        });
+
+    if changed {
+        error = match save_olcu_values(&values) {
+            Ok(()) => String::new(),
+            Err(err) => format!("{}: {err}", tr_en("Kaydedilemedi", "Could not save")),
+        };
+    }
 
     ctx.data_mut(|d| {
         d.insert_temp(open_id, open);
         d.insert_temp(values_id, values);
+        d.insert_temp(error_id, error);
     });
 }
 
