@@ -93,11 +93,13 @@ fn classify_m1_bin(bin_dir: &Path, current_sig: Option<(u64, u64)>) -> Option<M1
 /// Scan standard Stoll M1plus installation roots (plus any custom M1plus path)
 /// for `bin\vecformeditor.exe`, sorted newest version first.
 pub fn discover_m1_installations(custom_defaultform: Option<&Path>) -> Vec<M1Installation> {
-    let mut candidate_roots: Vec<PathBuf> = vec![
+      let mut candidate_roots: Vec<PathBuf> = vec![
         PathBuf::from(r"C:\Program Files (x86)\Stoll\M1plus"),
         PathBuf::from(r"C:\Program Files\Stoll\M1plus"),
         PathBuf::from(r"D:\Stoll\M1plus"),
         PathBuf::from(r"E:\Stoll\M1plus"),
+        PathBuf::from(r"F:\Stoll\M1plus"),
+        PathBuf::from(r"G:\Stoll\M1plus"),
     ];
     if let Some(p) = custom_defaultform {
         for anc in p.ancestors() {
