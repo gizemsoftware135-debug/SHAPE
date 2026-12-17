@@ -9,7 +9,7 @@ use stoll_kalip_editoru::catalog::{
     import_settings_bundle_to_dir, monitor_work_area_for_rect, relocate_rect_into_work_area,
     StollCatalog, UserSettings, WindowPlacementPx,
 };
-use stoll_kalip_editoru::i18n::{is_en, tr_en};
+use stoll_kalip_editoru::i18n::{is_en, tr_en, LangPreference};
 use stoll_kalip_editoru::io::{import_dxf_file, load_file, prepare_and_save_doc};
 use stoll_kalip_editoru::math::{
     add_element, append_line, apply_directives_to_lines, apply_standard_preset_to_line,
@@ -5375,7 +5375,12 @@ impl KalipEditorApp {
 }
 
 /// Sağdaki görsel yan menü: analog saat, dijital saat, tarih ve büyük butonlar.
-fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<AppAction>) {
+fn show_side_menu(
+    ctx: &egui::Context,
+    compare_active: bool,
+    language: &mut LangPreference,
+    actions: &mut Vec<AppAction>,
+) {
     let open_id = egui::Id::new("yan_menu_acik");
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(true));
     let frame = Frame::NONE
@@ -5389,13 +5394,15 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
             .resizable(false)
             .frame(frame)
             .show(ctx, |ui| {
-                if ui
-                    .button("<<")
-                    .on_hover_text(tr_en("Yan menüyü aç", "Open side menu"))
-                    .clicked()
-                {
-                    open = true;
-                }
+                ui.vertical_centered_justified(|ui| {
+                    if ui
+                        .button("<<")
+                        .on_hover_text(tr_en("Yan menüyü aç", "Open side menu"))
+                        .clicked()
+                    {
+                        open = true;
+                    }
+                });
             });
     } else {
         egui::SidePanel::right("yan_menu_panel")
@@ -5458,9 +5465,37 @@ fn show_side_menu(ctx: &egui::Context, compare_active: bool, actions: &mut Vec<A
                     if side_button(ui, tr_en("Kapat", "Close"), gray, true) {
                         actions.push(AppAction::Exit);
                     }
-                    if side_button(ui, tr_en("Hakkında", "About"), gray, true) {
-                        actions.push(AppAction::ShowAbout);
-                    }
+
+                    ui.separator();
+                    // Üst menüdeki "Dil / Language" seçiminin aynısı.
+                    ui.scope(|ui| {
+                        ui.spacing_mut().interact_size.y = 40.0;
+                        let widgets = &mut ui.visuals_mut().widgets;
+                        for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.open] {
+                            w.weak_bg_fill = teal;
+                        }
+                        ui.vertical_centered_justified(|ui| {
+                            let title =
+                                egui::RichText::new(tr_en("Dil / Language", "Language / Dil"))
+                                    .font(bold_font(14.0))
+                                    .color(Color32::WHITE);
+                            ui.menu_button(title, |ui| {
+                                ui.set_min_width(170.0);
+                                for (value, name) in [
+                                    (LangPreference::Auto, tr_en("Otomatik", "Auto")),
+                                    (LangPreference::Tr, "Türkçe"),
+                                    (LangPreference::En, "English"),
+                                ] {
+                                    let mut next_lang = *language;
+                                    if ui.radio_value(&mut next_lang, value, name).clicked() {
+                                        *language = value;
+                                        actions.push(AppAction::LanguageChanged);
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        });
+                    });
                 });
             });
     }
@@ -5478,7 +5513,8 @@ fn side_button(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> 
     .fill(fill)
     .corner_radius(ui_radius(8))
     .min_size(vec2(ui.available_width(), 40.0));
-    ui.add_enabled(enabled, button).clicked()
+    ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
+        .inner
 }
 
 /// Analog kadran, dijital saat ve tarih (Türkiye saati, UTC+3).
@@ -5933,7 +5969,12 @@ impl eframe::App for KalipEditorApp {
         }
 
         // ── Sağ Yan Menü: görsel saat + büyük butonlar ─────────────────────────
-        show_side_menu(ctx, self.compare.active, &mut actions);
+        show_side_menu(
+            ctx,
+            self.compare.active,
+            &mut self.state.user_settings.language,
+            &mut actions,
+        );
 
         if self.compare.active {
             let cmp_actions = show_compare_view(ctx, &mut self.compare);
