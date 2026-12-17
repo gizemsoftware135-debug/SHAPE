@@ -5621,64 +5621,69 @@ fn olcu_gauge_table(ui: &mut egui::Ui, gauge: &str, values: &mut OlcuValues) -> 
                         ),
                     ];
 
-                    for (row, (name, name_bg, cm_bg, may_bg, may_color)) in
+                                  for (row, (name, name_bg, cm_bg, may_bg, may_color)) in
                         rows.into_iter().enumerate()
                     {
-                        ui.label(text(name).color(Color32::BLACK).background_color(name_bg));
-                        let cm_index = row * 2;
-                        for (index, bg, color) in [
-                            (cm_index, cm_bg, Color32::BLACK),
-                            (cm_index + 1, may_bg, may_color),
-                        ] {
-                            changed |= ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut values[index])
+                        ui.push_id(row, |ui| {
+                            ui.label(text(name).color(Color32::BLACK).background_color(name_bg));
+                            let cm_index = row * 2;
+                            let may_index = row * 2 + 1;
+
+                            for (index, bg, color) in [
+                                (cm_index, cm_bg, Color32::BLACK),
+                                (may_index, may_bg, may_color),
+                            ] {
+                                changed |= ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut values[index])
+                                            .desired_width(44.0)
+                                            .font(bold_font(14.0))
+                                            .text_color(color)
+                                            .background_color(bg),
+                                    )
+                                    .changed();
+                            }
+
+                            let cm = parse(&values[cm_index]);
+                            let may = parse(&values[may_index]);
+                            let half = format(may.map(|m| m / 2.0));
+                            let per_cm = format(may.zip(cm).map(|(m, c)| m / c));
+                            for mut result in [half, per_cm] {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut result)
                                         .desired_width(44.0)
                                         .font(bold_font(14.0))
-                                        .text_color(color)
-                                        .background_color(bg),
+                                        .text_color(Color32::BLACK)
+                                        .background_color(Color32::WHITE),
+                                );
+                            }
+
+                            // Girilen CM için MAY = girilen cm x (MAY / CM).
+                            let gir_index = 4 + row;
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut values[gir_index])
+                                        .desired_width(44.0)
+                                        .font(bold_font(14.0))
+                                        .text_color(Color32::BLACK)
+                                        .background_color(cm_bg),
                                 )
                                 .changed();
-                        }
-
-                        let cm = parse(&values[cm_index]);
-                        let may = parse(&values[cm_index + 1]);
-                        let half = format(may.map(|m| m / 2.0));
-                        let per_cm = format(may.zip(cm).map(|(m, c)| m / c));
-                        for result in [half, per_cm] {
+                            let needed = parse(&values[gir_index])
+                                .zip(may.zip(cm))
+                                .map(|(g, (m, c))| (g * m / c).round());
+                            let mut needed_str = format(needed);
                             ui.add(
-                                egui::TextEdit::singleline(&mut result.as_str())
+                                egui::TextEdit::singleline(&mut needed_str)
                                     .desired_width(44.0)
                                     .font(bold_font(14.0))
-                                    .text_color(Color32::BLACK)
-                                    .background_color(Color32::WHITE),
+                                    .text_color(may_color)
+                                    .background_color(may_bg),
                             );
-                        }
-
-                        // Girilen CM için MAY = girilen cm x (MAY / CM).
-                        let gir_index = 4 + row;
-                        changed |= ui
-                            .add(
-                                egui::TextEdit::singleline(&mut values[gir_index])
-                                    .desired_width(44.0)
-                                    .font(bold_font(14.0))
-                                    .text_color(Color32::BLACK)
-                                    .background_color(cm_bg),
-                            )
-                            .changed();
-                        let needed = parse(&values[gir_index])
-                            .zip(may.zip(cm))
-                            .map(|(g, (m, c))| (g * m / c).round());
-                        let needed = format(needed);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut needed.as_str())
-                                .desired_width(44.0)
-                                .font(bold_font(14.0))
-                                .text_color(may_color)
-                                .background_color(may_bg),
-                        );
+                        });
                         ui.end_row();
                     }
+
                 });
         });
     });
