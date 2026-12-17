@@ -28,7 +28,7 @@ use stoll_kalip_editoru::model::{
 };
 use stoll_kalip_editoru::m1_integration::{
     discover_m1_installations, install_our_editor_to_m1, is_running_inside_m1_bin, M1EditorStatus,
-    M1Installation,
+    M1Installation, restore_original_m1_editor,
 };
 use stoll_kalip_editoru::updater::{
     compute_daily_telemetry_token, format_release_notes_summary, open_url_in_browser,
@@ -5378,7 +5378,7 @@ impl KalipEditorApp {
 fn show_side_menu(
     ctx: &egui::Context,
     compare_active: bool,
-    language: &mut LangPreference,
+    state: &mut crate::ui::UiState,
     actions: &mut Vec<AppAction>,
 ) {
     let open_id = egui::Id::new("yan_menu_acik");
@@ -5486,9 +5486,9 @@ fn show_side_menu(
                                     (LangPreference::Tr, "Türkçe"),
                                     (LangPreference::En, "English"),
                                 ] {
-                                    let mut next_lang = *language;
+                                    let mut next_lang = state.user_settings.language;
                                     if ui.radio_value(&mut next_lang, value, name).clicked() {
-                                        *language = value;
+                                        state.user_settings.language = value;
                                         actions.push(AppAction::LanguageChanged);
                                         ui.close_menu();
                                     }
@@ -5496,11 +5496,87 @@ fn show_side_menu(
                             });
                         });
                     });
+
+                    ui.separator();
+                    side_m1_default_editor(ui, state, teal, gray);
                 });
             });
     }
 
     ctx.data_mut(|d| d.insert_temp(open_id, open));
+}
+
+/// Ayarlardaki "M1plus Varsayılan Editörü (K tuşu)" bölümünün yan menü karşılığı.
+fn side_m1_default_editor(
+    ui: &mut egui::Ui,
+    state: &mut crate::ui::UiState,
+    install_fill: Color32,
+    restore_fill: Color32,
+) {
+    ui.vertical_centered(|ui| {
+        ui.label(
+            egui::RichText::new(tr_en("M1plus Varsayılan Editörü", "M1plus Default Editor"))
+                .font(bold_font(12.0)),
+        );
+    });
+
+    // Kurulum durumu 3 saniyede bir yenilenir (ayarlardan yapılan değişiklik de görünsün).
+    let cache_id = egui::Id::new("side_m1_installs_cache");
+    let cached = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<(Instant, Vec<M1Installation>)>(cache_id));
+    let installs = match cached {
+        Some((read_at, list)) if read_at.elapsed() < Duration::from_secs(3) => list,
+        _ => {
+            let found = discover_m1_installations(
+                state.user_settings.custom_stoll_defaultform_path.as_deref(),
+            );
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(cache_id, (Instant::now(), found.clone())));
+            found
+        }
+    };
+
+    if installs.is_empty() {
+        ui.vertical_centered(|ui| {
+            ui.label(tr_en("M1plus kurulumu bulunamadı.", "No M1plus installation found."));
+        });
+        return;
+    }
+
+    for inst in &installs {
+        ui.vertical_centered(|ui| {
+            ui.label(format!("M1plus {}: {}", inst.version_label, inst.status_label_tr()));
+        });
+
+        let install_label = match inst.status {
+            M1EditorStatus::OurEditorCurrent => tr_en("Varsayılan (Aktif)", "Default (Active)"),
+            M1EditorStatus::OurEditorDifferentVersion => tr_en("Kopyayı Güncelle", "Update Copy"),
+            M1EditorStatus::OriginalStoll => tr_en("Varsayılan Yap", "Set as Default"),
+        };
+        let can_install = inst.status != M1EditorStatus::OurEditorCurrent;
+        let mut result = None;
+        if side_button(ui, install_label, install_fill, can_install) {
+            result = Some(install_our_editor_to_m1(&inst.bin_dir));
+        }
+        let can_restore = inst.backup_exe.is_file();
+        if side_button(
+            ui,
+            tr_en("Kaldır (Orijinal)", "Remove (Original)"),
+            restore_fill,
+            can_restore,
+        ) {
+            result = Some(restore_original_m1_editor(&inst.bin_dir));
+        }
+        if let Some(result) = result {
+            match result {
+                Ok(msg) => state.set_status(msg, false),
+                Err(err) => state.set_status(err, true),
+            }
+            ui.ctx()
+                .data_mut(|d| d.remove::<(Instant, Vec<M1Installation>)>(cache_id));
+        }
+    }
 }
 
 /// Yan menü için renkli, büyük buton.
@@ -5972,7 +6048,7 @@ impl eframe::App for KalipEditorApp {
         show_side_menu(
             ctx,
             self.compare.active,
-            &mut self.state.user_settings.language,
+            &mut self.state,
             &mut actions,
         );
 
