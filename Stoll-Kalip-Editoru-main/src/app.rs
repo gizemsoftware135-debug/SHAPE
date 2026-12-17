@@ -5469,7 +5469,7 @@ fn show_side_menu(
                     ui.separator();
                     // Üst menüdeki "Dil / Language" seçiminin aynısı.
                     ui.scope(|ui| {
-                        ui.spacing_mut().interact_size.y = 40.0;
+                        ui.spacing_mut().interact_size.y = 35.0;
                         let widgets = &mut ui.visuals_mut().widgets;
                         for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.open] {
                             w.weak_bg_fill = teal;
@@ -5499,11 +5499,133 @@ fn show_side_menu(
 
                     ui.separator();
                     side_m1_default_editor(ui, state, teal, gray);
+
+                    // En alttaki "Ölçü" butonu: ilmek/may hesap formunu açar.
+                    if side_button(ui, tr_en("Ölçü", "Measure"), blue, true) {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(egui::Id::new("olcu_formu_acik"), true));
+                    }
                 });
             });
     }
 
     ctx.data_mut(|d| d.insert_temp(open_id, open));
+    show_olcu_window(ctx);
+}
+
+/// "Ölçü" formu: CM ve MAY girilir; MAY/2 ile 1 CM'ye düşen may otomatik hesaplanır.
+fn show_olcu_window(ctx: &egui::Context) {
+    let open_id = egui::Id::new("olcu_formu_acik");
+    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    if !open {
+        return;
+    }
+
+    // Sıra: [EN CM, EN MAY, BOY CM, BOY MAY]. Form kapatılıp açılınca değerler korunur.
+    let values_id = egui::Id::new("olcu_formu_degerler");
+    let mut values = ctx.data(|d| d.get_temp::<[String; 4]>(values_id).unwrap_or_default());
+
+    // Hem "6,4" hem "6.4" yazımı kabul edilir.
+    let parse = |text: &str| {
+        text.trim()
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let format = |value: Option<f64>| match value {
+        Some(v) => format!("{v:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string(),
+        None => String::new(),
+    };
+
+    egui::Window::new(tr_en("Ölçü", "Measure"))
+        .id(egui::Id::new("olcu_formu"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.screen_rect().center())
+        .show(ctx, |ui| {
+            egui::Grid::new("olcu_tablosu")
+                .spacing(vec2(6.0, 6.0))
+                .show(ui, |ui| {
+                    let title = |ui: &mut egui::Ui, text: &str| {
+                        ui.label(egui::RichText::new(text).font(bold_font(13.0)));
+                    };
+                    title(ui, "");
+                    title(ui, "CM");
+                    title(ui, tr_en("MAY", "STITCH"));
+                    title(ui, tr_en("MAY/2", "STITCH/2"));
+                    title(ui, "1 CM");
+                    ui.end_row();
+
+                    let rows = [
+                        (
+                            tr_en("EN PANEL :", "WIDTH :"),
+                            Color32::from_rgb(0xFF, 0xFF, 0x00),
+                            Color32::from_rgb(0xFF, 0x80, 0x00),
+                            Color32::from_rgb(0xFF, 0xC0, 0xC0),
+                            Color32::BLACK,
+                        ),
+                        (
+                            tr_en("BOY PANEL :", "LENGTH :"),
+                            Color32::from_rgb(0xC0, 0xFF, 0xFF),
+                            Color32::from_rgb(0xC0, 0xC0, 0xFF),
+                            Color32::from_rgb(0x80, 0x40, 0x40),
+                            Color32::WHITE,
+                        ),
+                    ];
+
+                    for (row, (name, name_bg, cm_bg, may_bg, may_text)) in
+                        rows.into_iter().enumerate()
+                    {
+                        ui.label(
+                            egui::RichText::new(name)
+                                .font(bold_font(14.0))
+                                .color(Color32::BLACK)
+                                .background_color(name_bg),
+                        );
+                        let cm_index = row * 2;
+                        ui.add(
+                            egui::TextEdit::singleline(&mut values[cm_index])
+                                .desired_width(60.0)
+                                .font(bold_font(14.0))
+                                .text_color(Color32::BLACK)
+                                .background_color(cm_bg),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut values[cm_index + 1])
+                                .desired_width(60.0)
+                                .font(bold_font(14.0))
+                                .text_color(may_text)
+                                .background_color(may_bg),
+                        );
+
+                        let cm = parse(&values[cm_index]);
+                        let may = parse(&values[cm_index + 1]);
+                        let half = format(may.map(|m| m / 2.0));
+                        let per_cm = format(may.zip(cm).map(|(m, c)| m / c));
+                        for result in [half, per_cm] {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut result.as_str())
+                                    .desired_width(60.0)
+                                    .font(bold_font(14.0))
+                                    .text_color(Color32::BLACK)
+                                    .background_color(Color32::WHITE),
+                            );
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+
+    ctx.data_mut(|d| {
+        d.insert_temp(open_id, open);
+        d.insert_temp(values_id, values);
+    });
 }
 
 /// Yan menüdeki tek buton: M1plus varsayılan editör penceresini açar.
@@ -5631,7 +5753,7 @@ fn side_button(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> 
     )
     .fill(fill)
     .corner_radius(ui_radius(8))
-    .min_size(vec2(ui.available_width(), 40.0));
+    .min_size(vec2(ui.available_width(), 35.0));
     ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
         .inner
 }
