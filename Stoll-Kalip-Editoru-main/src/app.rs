@@ -5506,36 +5506,69 @@ fn show_side_menu(
     ctx.data_mut(|d| d.insert_temp(open_id, open));
 }
 
-/// Ayarlardaki "M1plus Varsayılan Editörü (K tuşu)" bölümünün yan menü karşılığı.
+/// Yan menüdeki tek buton: M1plus varsayılan editör penceresini açar.
 fn side_m1_default_editor(
     ui: &mut egui::Ui,
     state: &mut crate::ui::UiState,
     install_fill: Color32,
     restore_fill: Color32,
 ) {
-    ui.vertical_centered(|ui| {
-        ui.label(
-            egui::RichText::new(tr_en("M1plus Varsayılan Editörü", "M1plus Default Editor"))
-                .font(bold_font(12.0)),
-        );
-    });
-
-    // Kurulum durumu 3 saniyede bir yenilenir (ayarlardan yapılan değişiklik de görünsün).
+    let open_id = egui::Id::new("side_m1_window_open");
     let cache_id = egui::Id::new("side_m1_installs_cache");
+    let ctx = ui.ctx().clone();
+    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+
+    if side_button(
+        ui,
+        tr_en("M1plus Editörü", "M1plus Editor"),
+        install_fill,
+        true,
+    ) {
+        open = true;
+        // Pencere her açılışta kurulumları yeniden tarasın.
+        ctx.data_mut(|d| d.remove::<Vec<M1Installation>>(cache_id));
+    }
+
+    if open {
+        egui::Window::new(tr_en(
+            "M1plus Varsayılan Editörü (K tuşu)",
+            "M1plus Default Editor (K key)",
+        ))
+        .id(egui::Id::new("side_m1_window"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(&ctx, |ui| {
+            ui.set_width(360.0);
+            egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                m1_install_list(ui, state, cache_id, install_fill, restore_fill);
+            });
+        });
+    }
+
+    ctx.data_mut(|d| d.insert_temp(open_id, open));
+}
+
+/// Penceredeki liste: her M1plus kurulumu için "Varsayılan Yap" ve "Kaldır".
+fn m1_install_list(
+    ui: &mut egui::Ui,
+    state: &mut crate::ui::UiState,
+    cache_id: egui::Id,
+    install_fill: Color32,
+    restore_fill: Color32,
+) {
     let cached = ui
         .ctx()
-        .data_mut(|d| d.get_temp::<(Instant, Vec<M1Installation>)>(cache_id));
-    let installs = match cached {
-        Some((read_at, list)) if read_at.elapsed() < Duration::from_secs(3) => list,
-        _ => {
-            let found = discover_m1_installations(
-                state.user_settings.custom_stoll_defaultform_path.as_deref(),
-            );
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(cache_id, (Instant::now(), found.clone())));
-            found
-        }
-    };
+        .data_mut(|d| d.get_temp::<Vec<M1Installation>>(cache_id));
+    let installs = cached.unwrap_or_else(|| {
+        let found = discover_m1_installations(
+            state.user_settings.custom_stoll_defaultform_path.as_deref(),
+        );
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(cache_id, found.clone()));
+        found
+    });
 
     if installs.is_empty() {
         ui.vertical_centered(|ui| {
@@ -5546,7 +5579,14 @@ fn side_m1_default_editor(
 
     for inst in &installs {
         ui.vertical_centered(|ui| {
-            ui.label(format!("M1plus {}: {}", inst.version_label, inst.status_label_tr()));
+            ui.label(
+                egui::RichText::new(format!(
+                    "M1plus {}: {}",
+                    inst.version_label,
+                    inst.status_label_tr()
+                ))
+                .font(bold_font(12.0)),
+            );
         });
 
         let install_label = match inst.status {
@@ -5555,27 +5595,30 @@ fn side_m1_default_editor(
             M1EditorStatus::OriginalStoll => tr_en("Varsayılan Yap", "Set as Default"),
         };
         let can_install = inst.status != M1EditorStatus::OurEditorCurrent;
-        let mut result = None;
-        if side_button(ui, install_label, install_fill, can_install) {
-            result = Some(install_our_editor_to_m1(&inst.bin_dir));
-        }
         let can_restore = inst.backup_exe.is_file();
-        if side_button(
-            ui,
-            tr_en("Kaldır (Orijinal)", "Remove (Original)"),
-            restore_fill,
-            can_restore,
-        ) {
-            result = Some(restore_original_m1_editor(&inst.bin_dir));
-        }
+        let mut result = None;
+        ui.columns(2, |cols| {
+            if side_button(&mut cols[0], install_label, install_fill, can_install) {
+                result = Some(install_our_editor_to_m1(&inst.bin_dir));
+            }
+            if side_button(
+                &mut cols[1],
+                tr_en("Kaldır (Orijinal)", "Remove (Original)"),
+                restore_fill,
+                can_restore,
+            ) {
+                result = Some(restore_original_m1_editor(&inst.bin_dir));
+            }
+        });
         if let Some(result) = result {
             match result {
                 Ok(msg) => state.set_status(msg, false),
                 Err(err) => state.set_status(err, true),
             }
             ui.ctx()
-                .data_mut(|d| d.remove::<(Instant, Vec<M1Installation>)>(cache_id));
+                .data_mut(|d| d.remove::<Vec<M1Installation>>(cache_id));
         }
+        ui.separator();
     }
 }
 
