@@ -5826,7 +5826,9 @@ fn side_m1_default_editor(
     let open_id = egui::Id::new("side_m1_window_open");
     let cache_id = egui::Id::new("side_m1_installs_cache");
     let ctx = ui.ctx().clone();
-    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    let mut error = ctx.data(|d| d.get_temp::<String>(error_id).unwrap_or_default());
+let mut values = match ctx.data(|d| d.get_temp::<OlcuValues>(values_id)) {
+
 
     if side_button(
         ui,
