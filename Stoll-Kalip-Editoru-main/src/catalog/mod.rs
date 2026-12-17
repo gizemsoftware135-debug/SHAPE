@@ -211,14 +211,17 @@ fn defaultform_filenames(cut_type: ShapeCutType) -> (&'static str, &'static str)
 /// 3. Otherwise scan all standard M1plus roots (`D:\`, `C:\`, `E:\`, `ProgramData`, `Program Files*`)
 ///    and pick the newest version directory containing `ConfigData\defaultform.shp`.
 pub fn discover_stoll_data_root(custom_defaultform: Option<&Path>) -> Option<PathBuf> {
-    let base_roots = [
+       let base_roots = [
         PathBuf::from(r"D:\Stoll\M1plus"),
         PathBuf::from(r"C:\Stoll\M1plus"),
         PathBuf::from(r"E:\Stoll\M1plus"),
+        PathBuf::from(r"F:\Stoll\M1plus"),
+        PathBuf::from(r"G:\Stoll\M1plus"),
         PathBuf::from(r"C:\ProgramData\Stoll\M1plus"),
         PathBuf::from(r"C:\Program Files (x86)\Stoll\M1plus"),
         PathBuf::from(r"C:\Program Files\Stoll\M1plus"),
     ];
+
 
     // 1. If running inside `...\M1plus\<version>\bin\vecformeditor.exe`, match that exact version first
     if let Ok(exe) = std::env::current_exe() {
