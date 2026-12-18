@@ -1099,8 +1099,8 @@ fn show_lines_grid_for_side(
                     let canvas_h = (header_h + (row_count as f32) * row_h + empty_card_h + footer_h + 8.0)
                         .max(ui.available_height());
                     let canvas_w = total_w.max(ui.available_width());
-                    let (grid_rect, _) =
-                        ui.allocate_exact_size(vec2(canvas_w, canvas_h), Sense::hover());
+                                    let (grid_rect, grid_resp) =
+                        ui.allocate_exact_size(vec2(canvas_w, canvas_h), Sense::click());
 
                     // ── Sol panelden sürüklenen eleman: bırakılan satıra ekle ──────────
                     if !read_only_mirrored
@@ -1109,27 +1109,39 @@ fn show_lines_grid_for_side(
                         )
                     {
                         let vis_rect = grid_rect.intersect(ui.clip_rect());
-                        if let Some(pp) = ui.input(|i| i.pointer.interact_pos()) {
+                        if let Some(pp) = ui.ctx().pointer_latest_pos() {
                             if vis_rect.contains(pp) {
                                 let rel = pp.y - (grid_rect.top() + header_h);
                                 let drop_row = ((rel / row_h).round().max(0.0) as usize).min(row_count);
                                 let line_y = grid_rect.top() + header_h + drop_row as f32 * row_h;
-                                ui.painter().line_segment(
+
+                                let overlay = ui.ctx().layer_painter(egui::LayerId::new(
+                                    egui::Order::Foreground,
+                                    ui.id().with(("elem_drop_line", side as u8)),
+                                ));
+                                overlay.line_segment(
                                     [
-                                        pos2(grid_rect.left(), line_y),
-                                        pos2(grid_rect.right(), line_y),
+                                        pos2(vis_rect.left(), line_y),
+                                        pos2(vis_rect.right(), line_y),
                                     ],
                                     Stroke::new(3.0_f32, Color32::from_rgb(0x25, 0x63, 0xEB)),
                                 );
-                                ui.painter().rect_filled(
+                                overlay.rect_filled(
                                     vis_rect,
                                     CornerRadius::ZERO,
-                                    Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 18),
+                                    Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 22),
                                 );
-                                if ui.input(|i| i.pointer.any_released()) {
-                                    if let Some(p) = egui::DragAndDrop::take_payload::<
-                                        crate::app::ElementDragPayload,
-                                    >(ui.ctx())
+
+                                let released =
+                                    ui.input(|i| i.pointer.any_released() || !i.pointer.primary_down());
+                                if released {
+                                    if let Some(p) = grid_resp
+                                        .dnd_release_payload::<crate::app::ElementDragPayload>()
+                                        .or_else(|| {
+                                            egui::DragAndDrop::take_payload::<
+                                                crate::app::ElementDragPayload,
+                                            >(ui.ctx())
+                                        })
                                     {
                                         let is_left = side == LineSide::Left;
                                         ui.ctx().data_mut(|d| {
@@ -1143,6 +1155,7 @@ fn show_lines_grid_for_side(
                             }
                         }
                     }
+
 
                     if ui.rect_contains_pointer(grid_rect) {
                         let notch_steps: i32 = ui.input(|i| {
