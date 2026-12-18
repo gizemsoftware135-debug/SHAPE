@@ -7866,16 +7866,17 @@ impl KalipEditorApp {
     /// Seçili elemanı ortak dosyaya yazar; diğer penceredeki "Elemanı Al" bunu okur.
     fn eleman_gonder(&mut self) {
         let idx = self.state.selected_elem;
-        if idx == 0 || idx >= self.doc.elements.len() {
+             if idx >= self.doc.elements.len() {
             self.state.set_status(
                 tr_en(
-                    "Önce gönderilecek bir eleman seçin (Temel eleman gönderilemez).",
-                    "Select an element to send first (the base element cannot be sent).",
+                    "Önce gönderilecek bir eleman seçin.",
+                    "Select an element to send first.",
                 ),
                 true,
             );
             return;
         }
+
         let Some((shp, txt)) = eleman_tasi_dosyalari() else {
             self.state.set_status("APPDATA", true);
             return;
@@ -7943,12 +7944,26 @@ impl KalipEditorApp {
         };
         self.reset_element_scoped_modals();
         self.push_undo(tr_en("Eleman al", "Receive element"));
-        let new_idx = add_element(&mut self.doc, el.element_type(), None);
-        self.doc.elements[new_idx] = el;
+              let dst_idx = self.state.selected_elem;
+        if dst_idx >= self.doc.elements.len() {
+            return;
+        }
+        el.index = self.doc.elements[dst_idx].index;
+        if dst_idx == 0 {
+            el.element_type_id = self.doc.elements[0].element_type_id;
+            if let Some(first) = el.left_lines.first_mut() {
+                first.function = LineFunction::BaseLine;
+            }
+            if let Some(first) = el.right_lines.first_mut() {
+                first.function = LineFunction::BaseLine;
+            }
+        }
+        self.doc.elements[dst_idx] = el;
         sync_all_mirrored_elements(&mut self.doc);
         auto_sync_closing_lines(&mut self.doc);
         self.doc.dirty = true;
-        self.state.selected_elem = new_idx;
+        self.state.selected_elem = dst_idx;
+
         self.state.table_mode = TableMode::LeftLines;
         self.state.active_table_side = LineSide::Left;
         self.state.selected_rows.clear();
