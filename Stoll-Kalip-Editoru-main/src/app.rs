@@ -1084,16 +1084,15 @@ impl KalipEditorApp {
             .map(|x| x.rsplit_once("__").map(|(a, _)| a).unwrap_or(x).to_string())
             .filter(|x| !x.trim().is_empty());
         self.open_preset_path(p, false);
-        if let Some(ad) = orijinal_ad {
+              if let Some(ad) = orijinal_ad {
             self.doc.header.name = ad;
             self.sort_open_docs_by_name();
         }
-        // Açılan kalıp için temiz geçmiş: ilk düzenleme geri alınabilir, ileri alınabilir.
-        self.undo.clear();
         self.cached_geom = None;
         self.cad_canvas.reset_view();
         self.clamp_selection_after_doc_change();
         self.orijinal_onizleme = None;
+
     }
 
     /// Seçilen kopyayı yalnızca ön izleme için okur (düzenleyiciye dokunmaz).
@@ -6542,13 +6541,11 @@ impl eframe::App for KalipEditorApp {
             &mut actions,
         );
 
-            let onizlenen = self
+                 let onizlenen = self
             .orijinal_onizleme
             .as_ref()
             .map(|(p, _, _)| p.clone());
-        let geri_aktif = !self.compare.active && self.undo.can_undo();
-        let ileri_aktif = !self.compare.active && self.undo.can_redo();
-        match show_orijinal_listesi(ctx, onizlenen.as_deref(), geri_aktif, ileri_aktif) {
+        match show_orijinal_listesi(ctx, onizlenen.as_deref()) {
             OrijinalIslem::Ac(p) => {
                 // Kopya adsız bir belge olarak açılır; yedek dosya asla üzerine yazılmaz.
                 self.orijinal_kopyayi_ac(p);
@@ -6557,16 +6554,27 @@ impl eframe::App for KalipEditorApp {
             OrijinalIslem::OnizlemeKapat => self.orijinal_onizleme = None,
             OrijinalIslem::GeriAl => {
                 flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
-                self.compare.active = false;
-                actions.push(AppAction::Undo);
+                self.state.editing_cell = None;
+                self.cad_canvas.clear_drag();
+                if self.undo.undo(&mut self.doc) {
+                    self.cached_geom = None;
+                    self.clamp_selection_after_doc_change();
+                    self.state.set_status(tr_en("Geri alındı", "Undone"), false);
+                }
             }
             OrijinalIslem::IleriAl => {
                 flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
-                self.compare.active = false;
-                actions.push(AppAction::Redo);
+                self.state.editing_cell = None;
+                self.cad_canvas.clear_drag();
+                if self.undo.redo(&mut self.doc) {
+                    self.cached_geom = None;
+                    self.clamp_selection_after_doc_change();
+                    self.state.set_status(tr_en("İleri alındı", "Redone"), false);
+                }
             }
             OrijinalIslem::Yok => {}
         }
+
 
         self.orijinal_onizleme_goster(ctx);
 
@@ -7066,12 +7074,7 @@ enum OrijinalIslem {
 }
 
 /// "Orijinal Kopyalar" penceresi: her kopya için Ön İzle / Aç / Sil; üstte Geri Al / İleri Al.
-fn show_orijinal_listesi(
-    ctx: &egui::Context,
-    onizlenen: Option<&std::path::Path>,
-    can_undo: bool,
-    can_redo: bool,
-) -> OrijinalIslem {
+fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path>) -> OrijinalIslem {
     let open_id = egui::Id::new("orijinal_liste_acik");
     let data_id = egui::Id::new("orijinal_liste_veri");
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
@@ -7103,19 +7106,14 @@ fn show_orijinal_listesi(
                     }
                 }
                 ui.separator();
-                if ui
-                    .add_enabled(can_undo, egui::Button::new(tr_en("Geri Al", "Undo")))
-                    .clicked()
-                {
+                if ui.button(tr_en("Geri Al", "Undo")).clicked() {
                     sonuc = OrijinalIslem::GeriAl;
                 }
-                if ui
-                    .add_enabled(can_redo, egui::Button::new(tr_en("İleri Al", "Redo")))
-                    .clicked()
-                {
+                if ui.button(tr_en("İleri Al", "Redo")).clicked() {
                     sonuc = OrijinalIslem::IleriAl;
                 }
             });
+
             ui.separator();
             if list.is_empty() {
                 ui.label(tr_en(
