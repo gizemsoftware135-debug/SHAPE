@@ -6542,21 +6542,32 @@ impl eframe::App for KalipEditorApp {
             &mut actions,
         );
 
-        let onizlenen = self
+            let onizlenen = self
             .orijinal_onizleme
             .as_ref()
             .map(|(p, _, _)| p.clone());
-        match show_orijinal_listesi(ctx, onizlenen.as_deref()) {
+        let geri_aktif = !self.compare.active && self.undo.can_undo();
+        let ileri_aktif = !self.compare.active && self.undo.can_redo();
+        match show_orijinal_listesi(ctx, onizlenen.as_deref(), geri_aktif, ileri_aktif) {
             OrijinalIslem::Ac(p) => {
                 // Kopya adsız bir belge olarak açılır; yedek dosya asla üzerine yazılmaz.
                 self.orijinal_kopyayi_ac(p);
             }
             OrijinalIslem::Onizle(p) => self.orijinal_onizleme_yukle(p),
             OrijinalIslem::OnizlemeKapat => self.orijinal_onizleme = None,
-            OrijinalIslem::GeriAl => actions.push(AppAction::Undo),
-            OrijinalIslem::IleriAl => actions.push(AppAction::Redo),
+            OrijinalIslem::GeriAl => {
+                flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
+                self.compare.active = false;
+                actions.push(AppAction::Undo);
+            }
+            OrijinalIslem::IleriAl => {
+                flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
+                self.compare.active = false;
+                actions.push(AppAction::Redo);
+            }
             OrijinalIslem::Yok => {}
         }
+
         self.orijinal_onizleme_goster(ctx);
 
         if self.compare.active {
@@ -7055,7 +7066,12 @@ enum OrijinalIslem {
 }
 
 /// "Orijinal Kopyalar" penceresi: her kopya için Ön İzle / Aç / Sil; üstte Geri Al / İleri Al.
-fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path>) -> OrijinalIslem {
+fn show_orijinal_listesi(
+    ctx: &egui::Context,
+    onizlenen: Option<&std::path::Path>,
+    can_undo: bool,
+    can_redo: bool,
+) -> OrijinalIslem {
     let open_id = egui::Id::new("orijinal_liste_acik");
     let data_id = egui::Id::new("orijinal_liste_veri");
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
@@ -7087,10 +7103,16 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
                     }
                 }
                 ui.separator();
-                if ui.button(tr_en("Geri Al", "Undo")).clicked() {
+                if ui
+                    .add_enabled(can_undo, egui::Button::new(tr_en("Geri Al", "Undo")))
+                    .clicked()
+                {
                     sonuc = OrijinalIslem::GeriAl;
                 }
-                if ui.button(tr_en("İleri Al", "Redo")).clicked() {
+                if ui
+                    .add_enabled(can_redo, egui::Button::new(tr_en("İleri Al", "Redo")))
+                    .clicked()
+                {
                     sonuc = OrijinalIslem::IleriAl;
                 }
             });
@@ -7180,6 +7202,7 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
     });
     sonuc
 }
+
 
 fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
