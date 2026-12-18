@@ -1074,7 +1074,17 @@ impl KalipEditorApp {
         self.compare.active = false;
         self.state.editing_cell = None;
         self.cad_canvas.clear_drag();
+        // Kopya dosya adı `AD__YYYY-MM-DD_HH-MM-SS.shp`; kalıp kendi özgün adıyla gelir.
+        let orijinal_ad = p
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .map(|x| x.rsplit_once("__").map(|(a, _)| a).unwrap_or(x).to_string())
+            .filter(|x| !x.trim().is_empty());
         self.open_preset_path(p, false);
+        if let Some(ad) = orijinal_ad {
+            self.doc.header.name = ad;
+            self.sort_open_docs_by_name();
+        }
         // Açılan kalıp için temiz geçmiş: ilk düzenleme geri alınabilir, ileri alınabilir.
         self.undo.clear();
         self.cached_geom = None;
@@ -6999,6 +7009,16 @@ fn list_originals() -> Vec<PathBuf> {
     v
 }
 
+/// `AD__2026-12-18_10-30-00.shp` -> `AD.shp` (kalıbın kaydedildiği özgün ad).
+fn orijinal_gorunen_ad(p: &std::path::Path) -> String {
+    let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+    let ad = stem.rsplit_once("__").map(|(a, _)| a).unwrap_or(stem);
+    match p.extension().and_then(|x| x.to_str()) {
+        Some(e) => format!("{ad}.{e}"),
+        None => ad.to_string(),
+    }
+}
+
 /// "Orijinal Kopyalar" penceresinden dönen işlem.
 enum OrijinalIslem {
     Yok,
@@ -7068,11 +7088,18 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
                         {
                             sonuc = OrijinalIslem::Onizle(p.clone());
                         }
-                        let name = p
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
+                        // Listede kalıbın kaydedildiği özgün ad görünür (tarih damgası değil).
+                        let name = orijinal_gorunen_ad(p);
+                        let tarih = p
+                            .file_stem()
+                            .and_then(|x| x.to_str())
+                            .and_then(|x| x.rsplit_once("__").map(|(_, t)| t.to_string()))
                             .unwrap_or_default();
-                        if ui.selectable_label(secili, name).clicked() {
+                        if ui
+                            .selectable_label(secili, name)
+                            .on_hover_text(tarih)
+                            .clicked()
+                        {
                             sonuc = OrijinalIslem::Onizle(p.clone());
                         }
                         if pending_del.as_ref() == Some(p) {
