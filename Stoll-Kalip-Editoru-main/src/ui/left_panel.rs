@@ -340,14 +340,41 @@ pub fn show_elements_strip(
                             for i in 0..total {
                                         let is_active = state.selected_elem == i;
                                         let is_visible = state.all_elements_selected || is_active;
-                                        let (rect, resp) = ui
+                                                                              let (rect, resp) = ui
                                             .allocate_exact_size(vec2(48.0, 52.0), Sense::click_and_drag());
-                                        // Sürükle-bırak: bu elemanı Sol/Sağ çizgiler tablosuna bırakınca
-                                        // çizgileri tabloya yazılır (bırakma tarafı ana dosyada).
-                                        resp.dnd_set_drag_payload(crate::app::ElementDragPayload(i));
-                                        if resp.dragged() {
+                                        if resp.drag_started() || resp.dragged() {
+                                            egui::DragAndDrop::set_payload(
+                                                ui.ctx(),
+                                                crate::app::ElementDragPayload(i),
+                                            );
                                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                                         }
+                                        if resp.dragged() {
+                                            if let Some(pointer_pos) = ui.ctx().pointer_latest_pos() {
+                                                let preview_rect = Rect::from_center_size(
+                                                    pointer_pos + vec2(14.0, 14.0),
+                                                    vec2(56.0, 22.0),
+                                                );
+                                                let layer = egui::LayerId::new(
+                                                    egui::Order::Tooltip,
+                                                    ui.id().with("elem_drag_ghost"),
+                                                );
+                                                let p = ui.ctx().layer_painter(layer);
+                                                p.rect_filled(preview_rect, CornerRadius::same(4), colors::WIN_BLUE);
+                                                p.text(
+                                                    preview_rect.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    format!(
+                                                        "{}·{}",
+                                                        i + 1,
+                                                        element_short_tag_tr(doc.elements[i].art_tag_id)
+                                                    ),
+                                                    bold_font(10.0),
+                                                    Color32::WHITE,
+                                                );
+                                            }
+                                        }
+
 
                                         let thumb_rect = Rect::from_min_max(
                                             rect.min,
