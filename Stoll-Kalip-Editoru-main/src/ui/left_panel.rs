@@ -340,8 +340,14 @@ pub fn show_elements_strip(
                             for i in 0..total {
                                         let is_active = state.selected_elem == i;
                                         let is_visible = state.all_elements_selected || is_active;
-                                        let (rect, resp) =
-                                            ui.allocate_exact_size(vec2(48.0, 52.0), Sense::click());
+                                        let (rect, resp) = ui
+                                            .allocate_exact_size(vec2(48.0, 52.0), Sense::click_and_drag());
+                                        // Sürükle-bırak: bu elemanı Sol/Sağ çizgiler tablosuna bırakınca
+                                        // çizgileri tabloya yazılır (bırakma tarafı ana dosyada).
+                                        resp.dnd_set_drag_payload(crate::ElementDragPayload(i));
+                                        if resp.dragged() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                        }
 
                                         let thumb_rect = Rect::from_min_max(
                                             rect.min,
