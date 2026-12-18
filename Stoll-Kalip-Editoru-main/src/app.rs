@@ -244,13 +244,8 @@ pub struct KalipEditorApp {
     telemetry_done_day: Arc<Mutex<Option<String>>>,
     m1_prompt_targets: Vec<M1Installation>,
     cached_geom: Option<(FormHeader, Vec<ShapeElement>, Arc<DocumentGeometry>)>,
-    /// İlk açılan (orijinal) kalıp kopyaları (yol -> belge). Sadece "Orijinal / Son Şekil" görünümü okur.
-    original_docs: std::collections::HashMap<PathBuf, FormDocument>,
-    /// Orijinal / Son Şekil görünümü (asıl `compare` durumundan tamamen bağımsız).
-    before_after: CompareState,
-    before_after_active: bool,
-    ba_last_path: Option<PathBuf>,
-    ba_last_idx: usize,
+    /// Orijinal kopyası `orijinaller` klasörüne alınmış kalıp yolları (her dosya için bir kez yedeklenir).
+    yedeklenen: std::collections::HashSet<PathBuf>,
     capture: Option<CaptureSequence>,
     last_title: String,
     allow_close: bool,
@@ -472,11 +467,7 @@ impl KalipEditorApp {
             telemetry_done_day,
             m1_prompt_targets,
             cached_geom: None,
-            original_docs: std::collections::HashMap::new(),
-            before_after: CompareState::default(),
-            before_after_active: false,
-            ba_last_path: None,
-            ba_last_idx: 0,
+            yedeklenen: std::collections::HashSet::new(),
             capture,
             last_title: String::new(),
             allow_close: false,
@@ -642,7 +633,6 @@ impl KalipEditorApp {
         if self.compare.active {
             self.compare.active = false;
         }
-        self.before_after_active = false;
         if target_idx == self.active_doc_idx {
             return;
         }
@@ -826,74 +816,26 @@ impl KalipEditorApp {
         }
     }
 
-    /// Her karede çağrılır: ilk görülen (açılışta yüklenmiş) halini orijinal olarak saklar.
-    /// Belge verisine hiç dokunmaz; yalnızca kopya alır.
+    /// Her karede çağrılır: açılan kalıp dosyalarının birebir kopyasını "orijinaller" klasörüne
+    /// dosya başına bir kez alır. Belge verisine dokunmaz.
     fn capture_original_docs(&mut self) {
-        // "Farklı Kaydet" ile yol değişirse orijinali yeni yola taşı.
-        let cur_path = self.doc.file_path.clone();
-        if self.ba_last_idx == self.active_doc_idx && cur_path != self.ba_last_path {
-            if let (Some(old), Some(new)) = (self.ba_last_path.clone(), cur_path.clone()) {
-                if !self.original_docs.contains_key(&new) {
-                    if let Some(o) = self.original_docs.get(&old).cloned() {
-                        self.original_docs.insert(new, o);
-                    }
-                }
-            }
-        }
-        self.ba_last_path = cur_path.clone();
-        self.ba_last_idx = self.active_doc_idx;
-
-        if let Some(p) = cur_path {
-            if !self.original_docs.contains_key(&p) && self.doc.elements.first().is_some() {
-                let orig = backup_original_file(&p)
-                    .and_then(|b| load_file(&b).ok())
-                    .unwrap_or_else(|| self.doc.clone());
-                self.original_docs.insert(p, orig);
-            }
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if let Some(p) = self.doc.file_path.clone() {
+            paths.push(p);
         }
         for (i, slot) in self.open_docs.iter().enumerate() {
             if i == self.active_doc_idx {
                 continue;
             }
             if let Some(p) = slot.doc.file_path.clone() {
-                if !self.original_docs.contains_key(&p) {
-                    let orig = backup_original_file(&p)
-                        .and_then(|b| load_file(&b).ok())
-                        .unwrap_or_else(|| slot.doc.clone());
-                    self.original_docs.insert(p, orig);
-                }
+                paths.push(p);
             }
         }
-    }
-
-    /// Yan menüdeki "Orijinal / Son Şekil" butonu: ilk açılan kalıp ile şimdiki hali üst üste gösterir.
-    fn open_before_after(&mut self) {
-        flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
-        let orig = self
-            .doc
-            .file_path
-            .as_ref()
-            .and_then(|p| self.original_docs.get(p))
-            .cloned();
-        let Some(orig) = orig else {
-            self.state.set_status(
-                tr_en(
-                    "Orijinal kalıp yok (önce bir kalıp dosyası açın).",
-                    "No original shape (open a shape file first).",
-                ),
-                true,
-            );
-            return;
-        };
-        let title = doc_display_title(&self.doc);
-        let mut cmp = CompareState::default();
-        let _ = cmp.add_loaded_doc(PathBuf::from(format!("ORIJINAL - {title}")), orig);
-        let _ = cmp.add_loaded_doc(PathBuf::from(format!("SON SEKIL - {title}")), self.doc.clone());
-        cmp.set_base(0);
-        cmp.active = true;
-        cmp.need_autofit = true;
-        self.before_after = cmp;
-        self.before_after_active = true;
+        for p in paths {
+            if self.yedeklenen.insert(p.clone()) {
+                let _ = backup_original_file(&p);
+            }
+        }
     }
 
     /// Exit Compare Mode and activate the currently selected Base pattern in the editor.
@@ -1082,7 +1024,7 @@ impl KalipEditorApp {
         }
         match load_file(&path) {
             Ok(loaded) => {
-                self.original_docs.remove(&path);
+                self.yedeklenen.remove(&path);
                 if self.is_active_doc_blank_clean() {
                     self.catalog
                         .reload_for_cut_type(ShapeCutType::from_id(loaded.header.cut_type));
@@ -5590,17 +5532,6 @@ fn show_side_menu(
                             .data_mut(|d| d.insert_temp(egui::Id::new("olcu_formu_acik"), true));
                     }
 
-                    // "Ölçü" butonunun altı: ilk açılan orijinal kalıp ile son şekli üst üste gösterir.
-                    if side_button(
-                        ui,
-                        tr_en("Orijinal / Son Şekil", "Original / Final"),
-                        teal,
-                        !compare_active,
-                    ) {
-                        ui.ctx()
-                            .data_mut(|d| d.insert_temp(egui::Id::new("once_sonra_istek"), true));
-                    }
-
                     // Kayıtlı orijinal kopyaların listesi (yeni pencere).
                     if side_button(ui, tr_en("Orijinal Kopyalar", "Original Copies"), gray, true) {
                         ui.ctx().data_mut(|d| {
@@ -6365,7 +6296,7 @@ impl eframe::App for KalipEditorApp {
         self.capture_original_docs();
 
         // Global shortcuts (in Compare mode allow Ctrl+Shift+S; Ctrl+Tab is already consumed above)
-        if !self.compare.active && !self.before_after_active {
+        if !self.compare.active {
             self.handle_shortcuts(ctx, &mut actions);
         } else {
             ctx.input(|i| {
@@ -6390,7 +6321,7 @@ impl eframe::App for KalipEditorApp {
                     &mut self.undo,
                     &mut self.state,
                     &open_doc_summaries,
-                    self.compare.active || self.before_after_active,
+                    self.compare.active,
                     &mut actions,
                 );
                 let available_update_tag = self
@@ -6412,7 +6343,7 @@ impl eframe::App for KalipEditorApp {
                     &mut self.undo,
                     &mut self.state,
                     available_update_tag.as_deref(),
-                    self.compare.active || self.before_after_active,
+                    self.compare.active,
                     self.compare.active_density(),
                     &mut actions,
                 );
@@ -6509,35 +6440,19 @@ impl eframe::App for KalipEditorApp {
         // ── Sağ Yan Menü: görsel saat + büyük butonlar ─────────────────────────
         show_side_menu(
             ctx,
-            self.compare.active || self.before_after_active,
+            self.compare.active,
             &mut self.state,
             &mut actions,
         );
 
-        let ba_req_id = egui::Id::new("once_sonra_istek");
-        if ctx.data(|d| d.get_temp::<bool>(ba_req_id).unwrap_or(false)) {
-            ctx.data_mut(|d| d.remove::<bool>(ba_req_id));
-            if !self.compare.active {
-                self.open_before_after();
-            }
-        }
-
         if let Some(p) = show_orijinal_listesi(ctx) {
             if !self.compare.active {
-                self.before_after_active = false;
                 // Kopya adsız bir belge olarak açılır; yedek dosya asla üzerine yazılmaz.
                 self.open_preset_path(p, false);
             }
         }
 
-        if self.before_after_active && !self.compare.active {
-            let ba_actions = show_compare_view(ctx, &mut self.before_after);
-            for ca in ba_actions {
-                if let CompareViewAction::ExitCompare = ca {
-                    self.before_after_active = false;
-                }
-            }
-        } else if self.compare.active {
+        if self.compare.active {
             let cmp_actions = show_compare_view(ctx, &mut self.compare);
             for ca in cmp_actions {
                 match ca {
