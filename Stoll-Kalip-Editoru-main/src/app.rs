@@ -1102,9 +1102,23 @@ impl KalipEditorApp {
                 // Başlıkta tarih damgalı yedek yolu değil, kalıbın özgün adı görünsün.
                 d.file_path = None;
                 d.header.name = orijinal_gorunen_ad(&p);
+
+                // Bazı .shp dosyalarında mm değerleri veya aynalı sağ kenarlar güncel değildir;
+                // ön izleme çizilmeden önce yeniden hesapla:
+                recalc_document_for_density_change(&mut d);
+                sync_all_mirrored_elements(&mut d);
+                auto_sync_closing_lines(&mut d);
+
                 let g = Arc::new(evaluate_document_geometry(&d));
                 self.orijinal_canvas.reset_view();
                 self.orijinal_canvas.clear_drag();
+
+                // Ana editördeki ölçü ve görünüm ayarlarını ön izlemeye kopyala
+                self.orijinal_state = UiState::default();
+                self.orijinal_state.show_dimensions = true;
+                self.orijinal_state.all_elements_selected = true;
+                self.orijinal_state.sign_mode = self.state.sign_mode;
+
                 self.orijinal_onizleme = Some((p, d, g));
             }
             Err(e) => {
@@ -1116,6 +1130,7 @@ impl KalipEditorApp {
             }
         }
     }
+
 
     /// Ön izleme belgesini editördeki kalıp çizimiyle (aynı ölçek ve oran) çizer.
     /// Her karede belgenin kopyası çizildiği için ön izlemede yapılan hiçbir şey asıl
@@ -1138,9 +1153,11 @@ impl KalipEditorApp {
             );
             let mut gecici_doc = doc.clone();
             let mut gecici_undo = UndoStack::new(1);
-            let canvas = &mut self.orijinal_canvas;
+                     let canvas = &mut self.orijinal_canvas;
             let gecici_state = &mut self.orijinal_state;
+            gecici_state.show_dimensions = true;
             egui::Window::new(baslik)
+
                 .id(egui::Id::new("orijinal_onizleme_penceresi"))
                 .open(&mut acik)
                 .default_size(vec2(560.0, 620.0))
