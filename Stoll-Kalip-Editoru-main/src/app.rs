@@ -5809,7 +5809,7 @@ fn show_side_menu(
             .frame(frame)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     if ui
                         .button(">>")
                         .on_hover_text(tr_en("Yan menüyü kapat", "Close side menu"))
@@ -5909,6 +5909,22 @@ fn show_side_menu(
                         ui.ctx().data_mut(|d| {
                             d.remove::<Vec<PathBuf>>(egui::Id::new("orijinal_liste_veri"));
                             d.insert_temp(egui::Id::new("orijinal_liste_acik"), true);
+                        });
+                    }
+
+                    // Kopyalanan tüm çizgileri yapıştırır; eksik satırları kendisi ekler.
+                    let purple = Color32::from_rgb(0x7C, 0x3A, 0xED);
+                    let can_fill = edit
+                        && state.table_mode.is_lines()
+                        && !state.copied_lines.is_empty();
+                    if side_button(
+                        ui,
+                        tr_en("Satır Ekleyerek Yapıştır", "Paste (Add Rows)"),
+                        purple,
+                        can_fill,
+                    ) {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new("paste_fill_lines_req"), true)
                         });
                     }
                 });
@@ -6346,12 +6362,12 @@ fn m1_install_list(
 fn side_button(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> bool {
     let button = egui::Button::new(
         egui::RichText::new(label)
-            .font(bold_font(14.0))
+            .font(bold_font(13.0))
             .color(Color32::WHITE),
     )
     .fill(fill)
     .corner_radius(ui_radius(8))
-    .min_size(vec2(ui.available_width(), 35.0));
+    .min_size(vec2(ui.available_width(), 29.0));
     ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
         .inner
 }
@@ -6720,25 +6736,6 @@ impl eframe::App for KalipEditorApp {
                     self.compare.active_density(),
                     &mut actions,
                 );
-                if !self.compare.active && self.state.table_mode.is_lines() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(8.0);
-                        let label = tr_en("Satır Ekleyerek Yapıştır", "Paste (Add Rows)");
-                        let can = !self.state.copied_lines.is_empty();
-                        if ui
-                            .add_enabled(can, egui::Button::new(label))
-                            .on_hover_text(tr_en(
-                                "Kopyalanan tüm çizgileri yapıştırır; eksik satırları kendisi ekler (Ctrl+Alt+V)",
-                                "Pastes all copied lines, adding missing rows (Ctrl+Alt+V)",
-                            ))
-                            .clicked()
-                        {
-                            ctx.data_mut(|d| {
-                                d.insert_temp(egui::Id::new("paste_fill_lines_req"), true)
-                            });
-                        }
-                    });
-                }
             });
 
         // ── Bottom Status Bar (`Görünüm -> Statü çubuğu`) ────────────────────────
