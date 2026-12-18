@@ -37,7 +37,7 @@ use stoll_kalip_editoru::updater::{
 };
 
 /// Sol panelden Sol/Sağ çizgiler tablosuna sürüklenen elemanın indeksi.
-/// left_panel.rs içinde: ui.dnd_drag_source(id, crate::ElementDragPayload(idx), |ui| {...})
+/// left_panel.rs içinde: ui.dnd_drag_source(id, crate::app::ElementDragPayload(idx), |ui| {...})
 #[derive(Clone, Copy, Debug)]
 pub struct ElementDragPayload(pub usize);
 
@@ -251,6 +251,8 @@ pub struct KalipEditorApp {
     cached_geom: Option<(FormHeader, Vec<ShapeElement>, Arc<DocumentGeometry>)>,
     /// Orijinal kopyası `orijinaller` klasörüne alınmış kalıp yolları (her dosya için bir kez yedeklenir).
     yedeklenen: std::collections::HashSet<PathBuf>,
+    /// Orijinal Kopyalar'a eklenmesi için kullanıcı onayı bekleyen kalıp yolları.
+    orijinal_onay_bekleyen: Vec<PathBuf>,
     /// "Orijinal Kopyalar" penceresinde seçili kopyanın ön izleme belgesi (asıl belgeden bağımsız).
     orijinal_onizleme: Option<(PathBuf, FormDocument, Arc<DocumentGeometry>)>,
     /// Ön izleme, editörle aynı çizim kodunu (CadCanvasState) kullanır; kendi durumu vardır.
@@ -478,6 +480,7 @@ impl KalipEditorApp {
             m1_prompt_targets,
             cached_geom: None,
             yedeklenen: std::collections::HashSet::new(),
+            orijinal_onay_bekleyen: Vec::new(),
             orijinal_onizleme: None,
             orijinal_canvas: CadCanvasState::default(),
             orijinal_state: UiState::default(),
@@ -844,8 +847,56 @@ impl KalipEditorApp {
                 paths.push(p);
             }
         }
+        let orij_dir = orijinal_kopya_dir();
         for p in paths {
+            if let Some(ref d) = orij_dir {
+                if p.starts_with(d) {
+                    continue;
+                }
+            }
             if self.yedeklenen.insert(p.clone()) {
+                // Otomatik yedekleme yok: kullanıcıya sorulur (bkz. show_orijinal_onay).
+                if p.is_file() {
+                    self.orijinal_onay_bekleyen.push(p);
+                }
+            }
+        }
+    }
+
+    /// Açılan kalıbı "Orijinal Kopyalar" listesine eklemek için onay penceresi.
+    fn show_orijinal_onay(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.orijinal_onay_bekleyen.first().cloned() else {
+            return;
+        };
+        let ad = p
+            .file_name()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_string();
+        let mut karar: Option<bool> = None;
+        egui::Window::new(tr_en("Orijinal Kopyalar", "Original Copies"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(if is_en() {
+                    format!("Add \"{ad}\" to the Original Copies list?")
+                } else {
+                    format!("\"{ad}\" Orijinal Kopyalar listesine eklensin mi?")
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button(tr_en("Evet, ekle", "Yes, add")).clicked() {
+                        karar = Some(true);
+                    }
+                    if ui.button(tr_en("Hayır", "No")).clicked() {
+                        karar = Some(false);
+                    }
+                });
+            });
+        if let Some(evet) = karar {
+            self.orijinal_onay_bekleyen.remove(0);
+            if evet {
                 let _ = backup_original_file(&p);
             }
         }
@@ -6524,6 +6575,7 @@ impl eframe::App for KalipEditorApp {
         }
 
         self.capture_original_docs();
+        self.show_orijinal_onay(ctx);
 
         // Global shortcuts (in Compare mode allow Ctrl+Shift+S; Ctrl+Tab is already consumed above)
         if !self.compare.active {
@@ -7167,6 +7219,16 @@ fn backup_original_file(src: &std::path::Path) -> Option<PathBuf> {
     let Some(dir) = orijinal_kopya_dir() else {
         return None;
     };
+    // "orijinaller" klasöründeki bir kopya açıldıysa onun kopyası alınmaz
+    // (aksi halde kopyalar kendilerini tekrar tekrar listeye ekler).
+    if src.starts_with(&dir) {
+        return None;
+    }
+    if let (Ok(cs), Ok(cd)) = (src.canonicalize(), dir.canonicalize()) {
+        if cs.starts_with(&cd) {
+            return None;
+        }
+    }
     let Some(stem) = src.file_stem().and_then(|s| s.to_str()) else {
         return None;
     };
