@@ -5948,6 +5948,16 @@ fn show_side_menu(
                             .data_mut(|d| d.insert_temp(egui::Id::new("olcu_formu_acik"), true));
                     }
 
+                    // İki ayrı pencere (EXE kopyası) arasında eleman taşıma.
+                    if side_button(ui, tr_en("Elemanı Gönder", "Send Element"), teal, true) {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(egui::Id::new("eleman_gonder_istek"), true));
+                    }
+                    if side_button(ui, tr_en("Elemanı Al", "Receive Element"), gray, true) {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(egui::Id::new("eleman_al_istek"), true));
+                    }
+
                     // Kayıtlı orijinal kopyaların listesi (yeni pencere).
                     if side_button(ui, tr_en("Orijinal Kopyalar", "Original Copies"), gray, true) {
                         ui.ctx().data_mut(|d| {
@@ -6945,6 +6955,23 @@ impl eframe::App for KalipEditorApp {
             self.doc.header.density_base_mm,
         );
 
+        // Yan menüdeki "Elemanı Gönder / Al" istekleri
+        let gonder_id = egui::Id::new("eleman_gonder_istek");
+        let al_id = egui::Id::new("eleman_al_istek");
+        let (gonder_ist, al_ist) = ctx.data_mut(|d| {
+            let g = d.get_temp::<bool>(gonder_id).unwrap_or(false);
+            let a = d.get_temp::<bool>(al_id).unwrap_or(false);
+            d.remove::<bool>(gonder_id);
+            d.remove::<bool>(al_id);
+            (g, a)
+        });
+        if gonder_ist {
+            self.eleman_gonder();
+        }
+        if al_ist {
+            self.eleman_al();
+        }
+
                  let onizlenen = self
             .orijinal_onizleme
             .as_ref()
@@ -7824,4 +7851,112 @@ fn mirror_line_for_paste(
         }
     }
     sym
+}
+
+
+/// İki pencere arasında eleman taşımak için ortak dosyalar
+/// (Windows: %APPDATA%\StollKalipEditoru\eleman_tasi.shp + eleman_tasi.txt).
+fn eleman_tasi_dosyalari() -> Option<(PathBuf, PathBuf)> {
+    let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
+    let dir = PathBuf::from(base).join("StollKalipEditoru");
+    Some((dir.join("eleman_tasi.shp"), dir.join("eleman_tasi.txt")))
+}
+
+impl KalipEditorApp {
+    /// Seçili elemanı ortak dosyaya yazar; diğer penceredeki "Elemanı Al" bunu okur.
+    fn eleman_gonder(&mut self) {
+        let idx = self.state.selected_elem;
+        if idx == 0 || idx >= self.doc.elements.len() {
+            self.state.set_status(
+                tr_en(
+                    "Önce gönderilecek bir eleman seçin (Temel eleman gönderilemez).",
+                    "Select an element to send first (the base element cannot be sent).",
+                ),
+                true,
+            );
+            return;
+        }
+        let Some((shp, txt)) = eleman_tasi_dosyalari() else {
+            self.state.set_status("APPDATA", true);
+            return;
+        };
+        if let Some(dir) = shp.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // Gerçek belgeye dokunmadan, kopyası üzerinden kaydedilir.
+        let mut tmp = self.doc.clone();
+        tmp.file_path = None;
+        tmp.header.write_protected = false;
+        match prepare_and_save_doc(&mut tmp, &shp, true) {
+            Ok(_) => match std::fs::write(&txt, idx.to_string()) {
+                Ok(()) => self.state.set_status(
+                    tr_en(
+                        "Eleman gönderildi. Diğer pencerede 'Elemanı Al'a basın.",
+                        "Element sent. Press 'Receive Element' in the other window.",
+                    ),
+                    false,
+                ),
+                Err(e) => self.state.set_status(e.to_string(), true),
+            },
+            Err(e) => self.state.set_status(
+                format!("{}: {e}", tr_en("Gönderilemedi", "Could not send")),
+                true,
+            ),
+        }
+    }
+
+    /// Diğer pencerenin gönderdiği elemanı bu belgeye yeni eleman olarak ekler.
+    fn eleman_al(&mut self) {
+        let Some((shp, txt)) = eleman_tasi_dosyalari() else {
+            self.state.set_status("APPDATA", true);
+            return;
+        };
+        let Some(idx) = std::fs::read_to_string(&txt)
+            .ok()
+            .and_then(|t| t.trim().parse::<usize>().ok())
+        else {
+            self.state.set_status(
+                tr_en(
+                    "Gönderilmiş bir eleman yok. Diğer pencerede 'Elemanı Gönder'e basın.",
+                    "No element has been sent. Press 'Send Element' in the other window.",
+                ),
+                true,
+            );
+            return;
+        };
+        let loaded = match load_file(&shp) {
+            Ok(d) => d,
+            Err(e) => {
+                self.state.set_status(
+                    format!("{}: {e}", tr_en("Okunamadı", "Could not read")),
+                    true,
+                );
+                return;
+            }
+        };
+        let Some(el) = loaded.elements.get(idx).cloned() else {
+            self.state.set_status(
+                tr_en("Gönderilen eleman bulunamadı.", "Sent element not found."),
+                true,
+            );
+            return;
+        };
+        self.reset_element_scoped_modals();
+        self.push_undo(tr_en("Eleman al", "Receive element"));
+        let new_idx = add_element(&mut self.doc, el.element_type(), None);
+        self.doc.elements[new_idx] = el;
+        sync_all_mirrored_elements(&mut self.doc);
+        auto_sync_closing_lines(&mut self.doc);
+        self.doc.dirty = true;
+        self.state.selected_elem = new_idx;
+        self.state.table_mode = TableMode::LeftLines;
+        self.state.active_table_side = LineSide::Left;
+        self.state.selected_rows.clear();
+        self.state.focused_cell = None;
+        self.clamp_selection_after_doc_change();
+        self.state.set_status(
+            tr_en("Eleman alındı.", "Element received."),
+            false,
+        );
+    }
 }
