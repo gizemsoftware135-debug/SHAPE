@@ -1279,6 +1279,7 @@ impl KalipEditorApp {
         let allow_row_shortcuts = !typing || pristine_grid_edit;
         let mut switch_table_mode: Option<TableMode> = None;
         let mut clear_pristine_edit = false;
+        let mut paste_fill_requested = false;
 
         ctx.input(|i| {
             let ctrl = i.modifiers.ctrl;
@@ -1330,6 +1331,14 @@ impl KalipEditorApp {
                 } else {
                     actions.push(AppAction::CopySelectedMarkers);
                 }
+            } else if allow_row_shortcuts
+                && self.state.table_mode.is_lines()
+                && ctrl
+                && alt
+                && i.key_pressed(Key::V)
+            {
+                clear_pristine_edit = true;
+                paste_fill_requested = true;
             } else if allow_row_shortcuts
                 && ((paste_text.is_some() && i.modifiers.shift)
                     || (ctrl && i.modifiers.shift && i.key_pressed(Key::V)))
@@ -1388,6 +1397,9 @@ impl KalipEditorApp {
             }
         }
 
+        if paste_fill_requested {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("paste_fill_lines_req"), true));
+        }
         if let Some(tm) = switch_table_mode {
             flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
             self.state.table_mode = tm;
@@ -1468,6 +1480,83 @@ impl KalipEditorApp {
         if !immediate.is_empty() {
             self.execute_actions_now(ctx, immediate);
         }
+    }
+
+    fn paste_fill_lines(&mut self) {
+            // Kopyalanan TÜM satırları yapıştırır: hedefte yeterli satır yoksa
+            // eksik satırları kendisi ekler (sol/sağ çizgiler, işaretler hariç).
+            if !self.state.copied_lines.is_empty() {
+                self.state.editing_cell = None;
+                let side = self.state.table_mode.side();
+                let min_sel = self
+                    .state
+                    .selected_rows
+                    .iter()
+                    .copied()
+                    .min()
+                    .or_else(|| self.state.primary_row())
+                    .unwrap_or(0);
+                let src = self.state.copied_lines.clone();
+                let base_protected = self
+                    .doc
+                    .elements
+                    .get(self.state.selected_elem)
+                    .map(|el| {
+                        el.is_base_line_row(side, min_sel)
+                            && src
+                                .first()
+                                .map(|l| l.function != LineFunction::BaseLine)
+                                .unwrap_or(true)
+                    })
+                    .unwrap_or(false);
+                let start_r = if base_protected { min_sel.max(1) } else { min_sel };
+                self.push_undo("Satır ekleyerek yapıştır");
+                let mut pasted = 0usize;
+                for (i, line) in src.iter().enumerate() {
+                    let target = start_r + i;
+                    let cur_len = self
+                        .doc
+                        .elements
+                        .get(self.state.selected_elem)
+                        .map(|e| e.lines(side).len())
+                        .unwrap_or(0);
+                    if target < cur_len {
+                        // Satır var: üzerine yaz
+                        if paste_line(&mut self.doc, self.state.selected_elem, side, target, line) {
+                            pasted += 1;
+                        }
+                    } else {
+                        // Satır yok: sona yeni satır ekleyip yapıştır
+                        if paste_insert_line(
+                            &mut self.doc,
+                            self.state.selected_elem,
+                            side,
+                            cur_len,
+                            line,
+                        )
+                        .is_some()
+                        {
+                            pasted += 1;
+                        }
+                    }
+                }
+                self.sync_current_if_mirrored();
+                auto_sync_closing_lines(&mut self.doc);
+                if pasted > 0 {
+                    self.state.selected_rows = (start_r..start_r + pasted).collect();
+                    self.state.row_select_anchor = Some(start_r);
+                    self.state.focused_cell = Some((start_r, 2));
+                    self.state.set_status(
+                        if is_en() {
+                            format!("{pasted} line(s) pasted (rows added as needed).")
+                        } else {
+                            format!("{pasted} çizgi yapıştırıldı (eksik satırlar eklendi).")
+                        },
+                        false,
+                    );
+                }
+            }
+        
     }
 
     fn execute_actions_now(&mut self, ctx: &egui::Context, actions: Vec<AppAction>) {
@@ -6443,6 +6532,25 @@ impl eframe::App for KalipEditorApp {
                     self.compare.active_density(),
                     &mut actions,
                 );
+                if !self.compare.active && self.state.table_mode.is_lines() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        let label = tr_en("Satır Ekleyerek Yapıştır", "Paste (Add Rows)");
+                        let can = !self.state.copied_lines.is_empty();
+                        if ui
+                            .add_enabled(can, egui::Button::new(label))
+                            .on_hover_text(tr_en(
+                                "Kopyalanan tüm çizgileri yapıştırır; eksik satırları kendisi ekler (Ctrl+Alt+V)",
+                                "Pastes all copied lines, adding missing rows (Ctrl+Alt+V)",
+                            ))
+                            .clicked()
+                        {
+                            ctx.data_mut(|d| {
+                                d.insert_temp(egui::Id::new("paste_fill_lines_req"), true)
+                            });
+                        }
+                    });
+                }
             });
 
         // ── Bottom Status Bar (`Görünüm -> Statü çubuğu`) ────────────────────────
@@ -6723,6 +6831,14 @@ impl eframe::App for KalipEditorApp {
                     &mut actions,
                 );
             });
+        }
+
+        // Satır ekleyerek yapıştır isteği (buton / Ctrl+Alt+V)
+        let fill_req = ctx
+            .data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paste_fill_lines_req")))
+            .unwrap_or(false);
+        if fill_req {
+            self.paste_fill_lines();
         }
 
         // Execute emitted actions
