@@ -7035,8 +7035,8 @@ impl eframe::App for KalipEditorApp {
             }
         }
 
-        // ── Right Pane: Summary Strip + Standart Özellikler + Stacked Dual Tables ──
-        let central_resp = egui::CentralPanel::default()
+            // ── Right Pane: Summary Strip + Standart Özellikler + Stacked Dual Tables ──
+        egui::CentralPanel::default()
             .frame(
                 Frame::NONE
                     .fill(chrome_bg())
@@ -7059,27 +7059,7 @@ impl eframe::App for KalipEditorApp {
                     &mut actions,
                 );
             });
-        if central_resp
-            .response
-            .dnd_hover_payload::<ElementDragPayload>()
-            .is_some()
-        {
-            ctx.layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::new("element_drop_hint"),
-            ))
-            .rect_filled(
-                central_resp.response.rect,
-                0.0,
-                Color32::from_rgba_unmultiplied(0, 120, 215, 28),
-            );
-        }
-        if let Some(p) = central_resp
-            .response
-            .dnd_release_payload::<ElementDragPayload>()
-        {
-            self.drop_element_lines(p.0, None);
-        }
+
         }
 
         // Tabloya bırakılan eleman (grid_table.rs bırakılan tablo + satırı bildirir)
