@@ -1833,10 +1833,13 @@ fn paint_cad_dimensions(
     );
 
     // 1. Başlangıç Eni (bottom width at min_y)
-    let (bot_l_mm, bot_r_mm) = horizontal_outer_span_near_y(&poly, min_y_mm + 0.5)
+     // 1. Başlangıç Eni (tam tabandaki y = min_y_mm genişliği)
+    let (bot_l_mm, bot_r_mm) = horizontal_outer_span_at_exact_y(&poly, min_y_mm)
+        .or_else(|| horizontal_outer_span_near_y(&poly, min_y_mm + 0.01))
         .unwrap_or((min_x_mm, max_x_mm));
     let bot_w_mm = (bot_r_mm - bot_l_mm).abs();
     let bot_w_st = mm_to_stitches(bot_w_mm, &doc.header);
+
     let bl = world_to_screen(bot_l_mm, min_y_mm);
     let br = world_to_screen(bot_r_mm, min_y_mm);
     let y_dim = (bl.y.max(br.y) + 20.0).min(canvas_rect.bottom() - 16.0);
@@ -1867,11 +1870,13 @@ fn paint_cad_dimensions(
         placed_dim_rects.push(r);
     }
 
-    // 2. Bitiş Eni (top width at max_y)
-    let (top_l_mm, top_r_mm) = horizontal_outer_span_near_y(&poly, max_y_mm - 0.5)
+      // 2. Bitiş Eni (tam tepedeki y = max_y_mm genişliği)
+    let (top_l_mm, top_r_mm) = horizontal_outer_span_at_exact_y(&poly, max_y_mm)
+        .or_else(|| horizontal_outer_span_near_y(&poly, max_y_mm - 0.01))
         .unwrap_or((min_x_mm, max_x_mm));
     let top_w_mm = (top_r_mm - top_l_mm).abs();
     let top_w_st = mm_to_stitches(top_w_mm, &doc.header);
+
     if top_w_st > 0 {
         let tl = world_to_screen(top_l_mm, max_y_mm);
         let tr = world_to_screen(top_r_mm, max_y_mm);
@@ -2261,6 +2266,32 @@ fn horizontal_span_at_y(x: f64, y: f64, poly: &[(f64, f64)]) -> Option<(f64, f64
         None
     }
 }
+
+fn horizontal_outer_span_at_exact_y(poly: &[(f64, f64)], target_y: f64) -> Option<(f64, f64)> {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    for &(x, y) in poly {
+        if (y - target_y).abs() <= 1e-4 {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+        }
+    }
+    if min_x.is_finite() && max_x.is_finite() && (max_x - min_x) > 1e-4 {
+        Some((min_x, max_x))
+    } else {
+        None
+    }
+}
+
+fn horizontal_outer_span_near_y(poly: &[(f64, f64)], y: f64) -> Option<(f64, f64)> {
+    let xs = ray_crossings_horizontal(y, poly);
+    if xs.len() >= 2 {
+        Some((xs[0], *xs.last().unwrap()))
+    } else {
+        None
+    }
+}
+
 
 fn horizontal_outer_span_near_y(poly: &[(f64, f64)], y: f64) -> Option<(f64, f64)> {
     let xs = ray_crossings_horizontal(y, poly);
