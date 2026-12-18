@@ -845,7 +845,10 @@ impl KalipEditorApp {
 
         if let Some(p) = cur_path {
             if !self.original_docs.contains_key(&p) && self.doc.elements.first().is_some() {
-                self.original_docs.insert(p, self.doc.clone());
+                let orig = backup_original_file(&p)
+                    .and_then(|b| load_file(&b).ok())
+                    .unwrap_or_else(|| self.doc.clone());
+                self.original_docs.insert(p, orig);
             }
         }
         for (i, slot) in self.open_docs.iter().enumerate() {
@@ -854,7 +857,10 @@ impl KalipEditorApp {
             }
             if let Some(p) = slot.doc.file_path.clone() {
                 if !self.original_docs.contains_key(&p) {
-                    self.original_docs.insert(p, slot.doc.clone());
+                    let orig = backup_original_file(&p)
+                        .and_then(|b| load_file(&b).ok())
+                        .unwrap_or_else(|| slot.doc.clone());
+                    self.original_docs.insert(p, orig);
                 }
             }
         }
@@ -5594,6 +5600,14 @@ fn show_side_menu(
                         ui.ctx()
                             .data_mut(|d| d.insert_temp(egui::Id::new("once_sonra_istek"), true));
                     }
+
+                    // Kayıtlı orijinal kopyaların listesi (yeni pencere).
+                    if side_button(ui, tr_en("Orijinal Kopyalar", "Original Copies"), gray, true) {
+                        ui.ctx().data_mut(|d| {
+                            d.remove::<Vec<PathBuf>>(egui::Id::new("orijinal_liste_veri"));
+                            d.insert_temp(egui::Id::new("orijinal_liste_acik"), true);
+                        });
+                    }
                 });
             });
     }
@@ -6508,6 +6522,14 @@ impl eframe::App for KalipEditorApp {
             }
         }
 
+        if let Some(p) = show_orijinal_listesi(ctx) {
+            if !self.compare.active {
+                self.before_after_active = false;
+                // Kopya adsız bir belge olarak açılır; yedek dosya asla üzerine yazılmaz.
+                self.open_preset_path(p, false);
+            }
+        }
+
         if self.before_after_active && !self.compare.active {
             let ba_actions = show_compare_view(ctx, &mut self.before_after);
             for ca in ba_actions {
@@ -6901,6 +6923,155 @@ impl KalipEditorApp {
             _ => {}
         }
     }
+}
+
+/// Orijinal kopyaların saklandığı klasör (Windows: %APPDATA%\\StollKalipEditoru\\orijinaller).
+fn orijinal_kopya_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(base).join("StollKalipEditoru").join("orijinaller"))
+}
+
+/// `YYYY-MM-DD_HH-MM-SS` (UTC) damgası.
+fn zaman_damgasi() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!(
+        "{y:04}-{m:02}-{d:02}_{:02}-{:02}-{:02}",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// Açılan kalıp dosyasının birebir kopyasını `orijinaller` klasörüne ad__tarih.uzantı olarak kaydeder.
+/// Aynı içerikli kopya zaten varsa tekrar kaydetmez. Asıl dosyaya dokunmaz. Kopyanın yolunu döndürür.
+fn backup_original_file(src: &std::path::Path) -> Option<PathBuf> {
+    if !src.is_file() {
+        return None;
+    }
+    let Some(dir) = orijinal_kopya_dir() else {
+        return None;
+    };
+    let Some(stem) = src.file_stem().and_then(|s| s.to_str()) else {
+        return None;
+    };
+    let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("shp");
+    let Ok(bytes) = std::fs::read(src) else {
+        return None;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let prefix = format!("{stem}__");
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with(&prefix) {
+                if let Ok(b) = std::fs::read(e.path()) {
+                    if b == bytes {
+                        return Some(e.path());
+                    }
+                }
+            }
+        }
+    }
+    let out = dir.join(format!("{prefix}{}.{ext}", zaman_damgasi()));
+    std::fs::write(&out, bytes).ok()?;
+    Some(out)
+}
+
+fn list_originals() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = orijinal_kopya_dir() {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let ok = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|x| x.eq_ignore_ascii_case("shp") || x.eq_ignore_ascii_case("shv"))
+                    .unwrap_or(false);
+                if ok {
+                    v.push(p);
+                }
+            }
+        }
+    }
+    v.sort_by(|a, b| natural_name_cmp(&b.to_string_lossy(), &a.to_string_lossy()));
+    v
+}
+
+/// "Orijinal Kopyalar" penceresi. Seçilen kopyanın yolunu döndürür (Aç butonu).
+fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
+    let open_id = egui::Id::new("orijinal_liste_acik");
+    let data_id = egui::Id::new("orijinal_liste_veri");
+    let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    if !open {
+        return None;
+    }
+    let mut list = match ctx.data(|d| d.get_temp::<Vec<PathBuf>>(data_id)) {
+        Some(l) => l,
+        None => list_originals(),
+    };
+    let mut chosen: Option<PathBuf> = None;
+    let mut refresh = false;
+    egui::Window::new(tr_en("Orijinal Kopyalar", "Original Copies"))
+        .id(egui::Id::new("orijinal_liste_pencere"))
+        .open(&mut open)
+        .default_width(440.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button(tr_en("Yenile", "Refresh")).clicked() {
+                    refresh = true;
+                }
+                if ui.button(tr_en("Klasörü Aç", "Open Folder")).clicked() {
+                    if let Some(d) = orijinal_kopya_dir() {
+                        let _ = std::fs::create_dir_all(&d);
+                        let _ = std::process::Command::new("explorer").arg(d).spawn();
+                    }
+                }
+            });
+            ui.separator();
+            if list.is_empty() {
+                ui.label(tr_en(
+                    "Henüz kayıtlı orijinal kopya yok. Bir kalıp açınca otomatik kaydedilir.",
+                    "No saved copies yet. A copy is saved automatically when a shape is opened.",
+                ));
+            }
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for p in &list {
+                    ui.horizontal(|ui| {
+                        if ui.button(tr_en("Aç", "Open")).clicked() {
+                            chosen = Some(p.clone());
+                        }
+                        let name = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        ui.label(name);
+                    });
+                }
+            });
+        });
+    if refresh {
+        list = list_originals();
+    }
+    ctx.data_mut(|d| {
+        d.insert_temp(open_id, open);
+        d.insert_temp(data_id, list);
+    });
+    chosen
 }
 
 fn html_escape(s: &str) -> String {
