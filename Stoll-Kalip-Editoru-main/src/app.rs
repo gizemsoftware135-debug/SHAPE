@@ -246,6 +246,9 @@ pub struct KalipEditorApp {
     cached_geom: Option<(FormHeader, Vec<ShapeElement>, Arc<DocumentGeometry>)>,
     /// Orijinal kopyası `orijinaller` klasörüne alınmış kalıp yolları (her dosya için bir kez yedeklenir).
     yedeklenen: std::collections::HashSet<PathBuf>,
+    /// "Orijinal Kopyalar" penceresinde seçili kopyanın ön izleme belgesi (asıl belgeden bağımsız).
+    orijinal_onizleme: Option<(PathBuf, FormDocument, Arc<DocumentGeometry>)>,
+    orijinal_gw: GraphicsWindowState,
     capture: Option<CaptureSequence>,
     last_title: String,
     allow_close: bool,
@@ -468,6 +471,8 @@ impl KalipEditorApp {
             m1_prompt_targets,
             cached_geom: None,
             yedeklenen: std::collections::HashSet::new(),
+            orijinal_onizleme: None,
+            orijinal_gw: GraphicsWindowState::default(),
             capture,
             last_title: String::new(),
             allow_close: false,
@@ -1057,6 +1062,64 @@ impl KalipEditorApp {
         if !is_user {
             self.doc.file_path = None;
             self.doc.header.write_protected = false;
+        }
+    }
+
+    /// "Orijinal Kopyalar" listesinden seçilen kopyayı düzenleyicide açar.
+    /// Kopya adsız yeni bir belge olarak açılır (yedek dosya asla ezilmez) ve
+    /// Geri Al / İleri Al açılış anından itibaren çalışır.
+    fn orijinal_kopyayi_ac(&mut self, p: PathBuf) {
+        flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
+        // Karşılaştırma modunda Geri Al/İleri Al devre dışı olduğundan önce düzenleyiciye dön.
+        self.compare.active = false;
+        self.state.editing_cell = None;
+        self.cad_canvas.clear_drag();
+        self.open_preset_path(p, false);
+        // Açılan kalıp için temiz geçmiş: ilk düzenleme geri alınabilir, ileri alınabilir.
+        self.undo.clear();
+        self.cached_geom = None;
+        self.cad_canvas.reset_view();
+        self.clamp_selection_after_doc_change();
+        self.orijinal_onizleme = None;
+    }
+
+    /// Seçilen kopyayı yalnızca ön izleme için okur (düzenleyiciye dokunmaz).
+    fn orijinal_onizleme_yukle(&mut self, p: PathBuf) {
+        match load_file(&p) {
+            Ok(d) => {
+                let g = Arc::new(evaluate_document_geometry(&d));
+                self.orijinal_onizleme = Some((p, d, g));
+            }
+            Err(e) => {
+                self.orijinal_onizleme = None;
+                self.state.set_status(
+                    format!("{}: {e}", tr_en("Ön izleme hatası", "Preview error")),
+                    true,
+                );
+            }
+        }
+    }
+
+    /// Ön izleme belgesini mevcut "Kesim:" grafik penceresiyle çizer.
+    fn orijinal_onizleme_goster(&mut self, ctx: &egui::Context) {
+        let liste_acik = ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::new("orijinal_liste_acik"))
+                .unwrap_or(false)
+        });
+        if !liste_acik {
+            self.orijinal_onizleme = None;
+            return;
+        }
+        let mut kapandi = false;
+        if let Some((_, doc, geom)) = self.orijinal_onizleme.as_ref() {
+            let eski = self.state.show_graphics;
+            self.state.show_graphics = true;
+            self.orijinal_gw.show(ctx, doc, &**geom, &mut self.state);
+            kapandi = !self.state.show_graphics;
+            self.state.show_graphics = eski;
+        }
+        if kapandi {
+            self.orijinal_onizleme = None;
         }
     }
 
@@ -6445,12 +6508,21 @@ impl eframe::App for KalipEditorApp {
             &mut actions,
         );
 
-        if let Some(p) = show_orijinal_listesi(ctx) {
-            if !self.compare.active {
+        let onizlenen = self
+            .orijinal_onizleme
+            .as_ref()
+            .map(|(p, _, _)| p.clone());
+        match show_orijinal_listesi(ctx, onizlenen.as_deref()) {
+            OrijinalIslem::Ac(p) => {
                 // Kopya adsız bir belge olarak açılır; yedek dosya asla üzerine yazılmaz.
-                self.open_preset_path(p, false);
+                self.orijinal_kopyayi_ac(p);
             }
+            OrijinalIslem::Onizle(p) => self.orijinal_onizleme_yukle(p),
+            OrijinalIslem::GeriAl => actions.push(AppAction::Undo),
+            OrijinalIslem::IleriAl => actions.push(AppAction::Redo),
+            OrijinalIslem::Yok => {}
         }
+        self.orijinal_onizleme_goster(ctx);
 
         if self.compare.active {
             let cmp_actions = show_compare_view(ctx, &mut self.compare);
@@ -6927,19 +6999,28 @@ fn list_originals() -> Vec<PathBuf> {
     v
 }
 
-/// "Orijinal Kopyalar" penceresi. Seçilen kopyanın yolunu döndürür (Aç butonu).
-fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
+/// "Orijinal Kopyalar" penceresinden dönen işlem.
+enum OrijinalIslem {
+    Yok,
+    Ac(PathBuf),
+    Onizle(PathBuf),
+    GeriAl,
+    IleriAl,
+}
+
+/// "Orijinal Kopyalar" penceresi: her kopya için Ön İzle / Aç / Sil; üstte Geri Al / İleri Al.
+fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path>) -> OrijinalIslem {
     let open_id = egui::Id::new("orijinal_liste_acik");
     let data_id = egui::Id::new("orijinal_liste_veri");
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
     if !open {
-        return None;
+        return OrijinalIslem::Yok;
     }
     let mut list = match ctx.data(|d| d.get_temp::<Vec<PathBuf>>(data_id)) {
         Some(l) => l,
         None => list_originals(),
     };
-    let mut chosen: Option<PathBuf> = None;
+    let mut sonuc = OrijinalIslem::Yok;
     let mut refresh = false;
     let del_id = egui::Id::new("orijinal_sil_onay");
     let mut pending_del: Option<PathBuf> = ctx.data(|d| d.get_temp::<PathBuf>(del_id));
@@ -6947,7 +7028,7 @@ fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
     egui::Window::new(tr_en("Orijinal Kopyalar", "Original Copies"))
         .id(egui::Id::new("orijinal_liste_pencere"))
         .open(&mut open)
-        .default_width(440.0)
+        .default_width(520.0)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui.button(tr_en("Yenile", "Refresh")).clicked() {
@@ -6958,6 +7039,13 @@ fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
                         let _ = std::fs::create_dir_all(&d);
                         let _ = std::process::Command::new("explorer").arg(d).spawn();
                     }
+                }
+                ui.separator();
+                if ui.button(tr_en("Geri Al", "Undo")).clicked() {
+                    sonuc = OrijinalIslem::GeriAl;
+                }
+                if ui.button(tr_en("İleri Al", "Redo")).clicked() {
+                    sonuc = OrijinalIslem::IleriAl;
                 }
             });
             ui.separator();
@@ -6971,13 +7059,22 @@ fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
                 for p in &list {
                     ui.horizontal(|ui| {
                         if ui.button(tr_en("Aç", "Open")).clicked() {
-                            chosen = Some(p.clone());
+                            sonuc = OrijinalIslem::Ac(p.clone());
+                        }
+                        let secili = onizlenen == Some(p.as_path());
+                        if ui
+                            .selectable_label(secili, tr_en("Ön İzle", "Preview"))
+                            .clicked()
+                        {
+                            sonuc = OrijinalIslem::Onizle(p.clone());
                         }
                         let name = p
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_default();
-                        ui.label(name);
+                        if ui.selectable_label(secili, name).clicked() {
+                            sonuc = OrijinalIslem::Onizle(p.clone());
+                        }
                         if pending_del.as_ref() == Some(p) {
                             ui.colored_label(
                                 Color32::from_rgb(0xB9, 0x1C, 0x1C),
@@ -7005,6 +7102,10 @@ fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
     if refresh {
         list = list_originals();
     }
+    // Kopya düzenleyicide açılınca liste kapanır; ön izleme de kapanır.
+    if matches!(sonuc, OrijinalIslem::Ac(_)) {
+        open = false;
+    }
     ctx.data_mut(|d| {
         match pending_del {
             Some(p) => d.insert_temp(del_id, p),
@@ -7015,7 +7116,7 @@ fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
         d.insert_temp(open_id, open);
         d.insert_temp(data_id, list);
     });
-    chosen
+    sonuc
 }
 
 fn html_escape(s: &str) -> String {
