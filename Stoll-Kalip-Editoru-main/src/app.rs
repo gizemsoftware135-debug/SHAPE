@@ -36,6 +36,11 @@ use stoll_kalip_editoru::updater::{
     SelfUpdateState, UpdateStatus, CURRENT_VERSION, GITHUB_REPO_URL,
 };
 
+/// Sol panelden Sol/Sağ çizgiler tablosuna sürüklenen elemanın indeksi.
+/// left_panel.rs içinde: ui.dnd_drag_source(id, crate::ElementDragPayload(idx), |ui| {...})
+#[derive(Clone, Copy, Debug)]
+pub struct ElementDragPayload(pub usize);
+
 use crate::ui::icons::load_app_icon_64;
 
 use crate::ui::cad_canvas::CadCanvasState;
@@ -1480,6 +1485,46 @@ impl KalipEditorApp {
         if !immediate.is_empty() {
             self.execute_actions_now(ctx, immediate);
         }
+    }
+
+    /// Sürüklenen elemanın (src_elem) çizgilerini aktif tabloya (Sol/Sağ) yazar.
+    fn drop_element_lines(&mut self, src_elem: usize) {
+        let dst_elem = self.state.selected_elem;
+        if src_elem == dst_elem || src_elem >= self.doc.elements.len() {
+            return;
+        }
+        let side = self.state.table_mode.side();
+        let (mut src_lines, mut src_side) = (
+            self.doc.elements[src_elem].lines(side).to_vec(),
+            side,
+        );
+        if src_lines.is_empty() {
+            // Aynı yönde çizgi yoksa karşı yöndekini simetrik çevirerek kullan
+            let other = if side == LineSide::Left { LineSide::Right } else { LineSide::Left };
+            let ol = self.doc.elements[src_elem].lines(other).to_vec();
+            if !ol.is_empty() {
+                src_lines = ol.iter().map(|l| mirror_line_for_paste(l, false)).collect();
+                src_side = side;
+            }
+        }
+        if src_lines.is_empty() {
+            self.state.set_status(
+                tr_en("Bu elemanda yapıştırılacak çizgi yok.", "This element has no lines to paste."),
+                true,
+            );
+            return;
+        }
+        // Panoyu bozmadan: geçici olarak kopya listesine koy, hedefte 0. satırdan yaz
+        let saved = (
+            std::mem::take(&mut self.state.copied_lines),
+            self.state.copied_lines_side,
+        );
+        self.state.copied_lines = src_lines;
+        self.state.copied_lines_side = src_side;
+        self.state.select_single_row(0);
+        self.paste_fill_lines();
+        self.state.copied_lines = saved.0;
+        self.state.copied_lines_side = saved.1;
     }
 
     fn paste_fill_lines(&mut self) {
@@ -6808,7 +6853,7 @@ impl eframe::App for KalipEditorApp {
         }
 
         // ── Right Pane: Summary Strip + Standart Özellikler + Stacked Dual Tables ──
-        egui::CentralPanel::default()
+        let central_resp = egui::CentralPanel::default()
             .frame(
                 Frame::NONE
                     .fill(chrome_bg())
@@ -6831,6 +6876,27 @@ impl eframe::App for KalipEditorApp {
                     &mut actions,
                 );
             });
+        if central_resp
+            .response
+            .dnd_hover_payload::<ElementDragPayload>()
+            .is_some()
+        {
+            ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("element_drop_hint"),
+            ))
+            .rect_filled(
+                central_resp.response.rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(0, 120, 215, 28),
+            );
+        }
+        if let Some(p) = central_resp
+            .response
+            .dnd_release_payload::<ElementDragPayload>()
+        {
+            self.drop_element_lines(p.0);
+        }
         }
 
         // Satır ekleyerek yapıştır isteği (buton / Ctrl+Alt+V)
