@@ -344,7 +344,7 @@ pub fn show_elements_strip(
                                             .allocate_exact_size(vec2(48.0, 52.0), Sense::click_and_drag());
                                         // Sürükle-bırak: bu elemanı Sol/Sağ çizgiler tablosuna bırakınca
                                         // çizgileri tabloya yazılır (bırakma tarafı ana dosyada).
-                                        resp.dnd_set_drag_payload(crate::ElementDragPayload(i));
+                                        resp.dnd_set_drag_payload(crate::app::ElementDragPayload(i));
                                         if resp.dragged() {
                                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                                         }
