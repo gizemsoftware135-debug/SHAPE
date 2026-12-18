@@ -7026,6 +7026,9 @@ fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
     };
     let mut chosen: Option<PathBuf> = None;
     let mut refresh = false;
+    let del_id = egui::Id::new("orijinal_sil_onay");
+    let mut pending_del: Option<PathBuf> = ctx.data(|d| d.get_temp::<PathBuf>(del_id));
+    let mut do_delete: Option<PathBuf> = None;
     egui::Window::new(tr_en("Orijinal Kopyalar", "Original Copies"))
         .id(egui::Id::new("orijinal_liste_pencere"))
         .open(&mut open)
@@ -7060,14 +7063,40 @@ fn show_orijinal_listesi(ctx: &egui::Context) -> Option<PathBuf> {
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_default();
                         ui.label(name);
+                        if pending_del.as_ref() == Some(p) {
+                            ui.colored_label(
+                                Color32::from_rgb(0xB9, 0x1C, 0x1C),
+                                tr_en("Silinsin mi?", "Delete?"),
+                            );
+                            if ui.button(tr_en("Evet", "Yes")).clicked() {
+                                do_delete = Some(p.clone());
+                            }
+                            if ui.button(tr_en("Hayır", "No")).clicked() {
+                                pending_del = None;
+                            }
+                        } else if ui.button(tr_en("Sil", "Delete")).clicked() {
+                            pending_del = Some(p.clone());
+                        }
                     });
                 }
             });
         });
+    if let Some(p) = do_delete {
+        // Yalnızca "orijinaller" klasöründeki yedek silinir; asıl kalıp dosyasına dokunulmaz.
+        let _ = std::fs::remove_file(&p);
+        pending_del = None;
+        refresh = true;
+    }
     if refresh {
         list = list_originals();
     }
     ctx.data_mut(|d| {
+        match pending_del {
+            Some(p) => d.insert_temp(del_id, p),
+            None => {
+                d.remove::<PathBuf>(del_id);
+            }
+        }
         d.insert_temp(open_id, open);
         d.insert_temp(data_id, list);
     });
