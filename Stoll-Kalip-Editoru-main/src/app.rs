@@ -1636,37 +1636,75 @@ impl KalipEditorApp {
             return;
         }
         let side = self.state.table_mode.side();
-        let (mut src_lines, mut src_side) = (
+        let (mut src_lines, _src_side) = (
             self.doc.elements[src_elem].lines(side).to_vec(),
             side,
         );
-        if src_lines.is_empty() {
-            // Aynı yönde çizgi yoksa karşı yöndekini simetrik çevirerek kullan
+        if src_lines.is_empty() && self.doc.elements[src_elem].mirrored {
+            // Yalnızca eleman kendisi aynalıysa (sağ = sol aynası) karşı yön aynalanır.
+            // Aynalı değilse hiçbir şey çevrilmez; olduğu gibi bırakılır.
             let other = if side == LineSide::Left { LineSide::Right } else { LineSide::Left };
             let ol = self.doc.elements[src_elem].lines(other).to_vec();
             if !ol.is_empty() {
                 src_lines = ol.iter().map(|l| mirror_line_for_paste(l, false)).collect();
-                src_side = side;
             }
         }
         if src_lines.is_empty() {
             self.state.set_status(
-                tr_en("Bu elemanda yapıştırılacak çizgi yok.", "This element has no lines to paste."),
+                tr_en("Bu elemanda bu yönde çizgi yok.", "This element has no lines on this side."),
                 true,
             );
             return;
         }
-        // Panoyu bozmadan: geçici olarak kopya listesine koy, hedefte 0. satırdan yaz
-        let saved = (
-            std::mem::take(&mut self.state.copied_lines),
-            self.state.copied_lines_side,
-        );
-        self.state.copied_lines = src_lines;
-        self.state.copied_lines_side = src_side;
-        self.state.select_single_row(0);
-        self.paste_fill_lines();
-        self.state.copied_lines = saved.0;
-        self.state.copied_lines_side = saved.1;
+        // Araya ekleme: seçili satırın bulunduğu yere eklenir (seçili satır yoksa tablonun sonuna).
+        // Çizgilerin tüm ayarları (işlev, daraltma/genişletme, eğri vb.) birebir taşınır.
+        self.state.editing_cell = None;
+        let cur_len = self
+            .doc
+            .elements
+            .get(dst_elem)
+            .map(|e| e.lines(side).len())
+            .unwrap_or(0);
+        let hedef = self
+            .state
+            .selected_rows
+            .iter()
+            .copied()
+            .min()
+            .or_else(|| self.state.primary_row())
+            .unwrap_or(cur_len)
+            .min(cur_len);
+        let preserve_temel = dst_elem == 0
+            && self
+                .doc
+                .elements
+                .get(dst_elem)
+                .and_then(|e| e.lines(side).first())
+                .map(|l| l.function == LineFunction::BaseLine)
+                .unwrap_or(false);
+        let row = if preserve_temel { hedef.max(1) } else { hedef };
+        self.push_undo("Eleman çizgilerini bırak (ekle)");
+        let mut inserted = 0usize;
+        for (i, line) in src_lines.iter().enumerate() {
+            if paste_insert_line(&mut self.doc, dst_elem, side, row + i, line).is_some() {
+                inserted += 1;
+            }
+        }
+        self.sync_current_if_mirrored();
+        auto_sync_closing_lines(&mut self.doc);
+        if inserted > 0 {
+            self.state.selected_rows = (row..row + inserted).collect();
+            self.state.row_select_anchor = Some(row);
+            self.state.focused_cell = Some((row, 2));
+            self.state.set_status(
+                if is_en() {
+                    format!("{inserted} line(s) dropped and inserted.")
+                } else {
+                    format!("{inserted} çizgi bırakıldı ve araya eklendi.")
+                },
+                false,
+            );
+        }
     }
 
     fn paste_fill_lines(&mut self) {
