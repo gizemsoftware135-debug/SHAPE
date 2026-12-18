@@ -6552,31 +6552,10 @@ impl eframe::App for KalipEditorApp {
             }
             OrijinalIslem::Onizle(p) => self.orijinal_onizleme_yukle(p),
             OrijinalIslem::OnizlemeKapat => self.orijinal_onizleme = None,
-            OrijinalIslem::GeriAl => {
-                flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
-                self.state.editing_cell = None;
-                self.cad_canvas.clear_drag();
-                if self.undo.undo(&mut self.doc) {
-                    self.cached_geom = None;
-                    self.clamp_selection_after_doc_change();
-                    self.state.set_status(tr_en("Geri alındı", "Undone"), false);
-                }
-            }
-            OrijinalIslem::IleriAl => {
-                flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
-                self.state.editing_cell = None;
-                self.cad_canvas.clear_drag();
-                if self.undo.redo(&mut self.doc) {
-                    self.cached_geom = None;
-                    self.clamp_selection_after_doc_change();
-                    self.state.set_status(tr_en("İleri alındı", "Redone"), false);
-                }
-            }
             OrijinalIslem::Yok => {}
         }
-
-
         self.orijinal_onizleme_goster(ctx);
+
 
         if self.compare.active {
             let cmp_actions = show_compare_view(ctx, &mut self.compare);
@@ -7069,11 +7048,9 @@ enum OrijinalIslem {
     Ac(PathBuf),
     Onizle(PathBuf),
     OnizlemeKapat,
-    GeriAl,
-    IleriAl,
 }
 
-/// "Orijinal Kopyalar" penceresi: her kopya için Ön İzle / Aç / Sil; üstte Geri Al / İleri Al.
+/// "Orijinal Kopyalar" penceresi: her kopya için Ön İzle / Aç / Sil; üstte Yukarı / Aşağı ile hızlı ön izleme.
 fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path>) -> OrijinalIslem {
     let open_id = egui::Id::new("orijinal_liste_acik");
     let data_id = egui::Id::new("orijinal_liste_veri");
@@ -7090,6 +7067,19 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
     let del_id = egui::Id::new("orijinal_sil_onay");
     let mut pending_del: Option<PathBuf> = ctx.data(|d| d.get_temp::<PathBuf>(del_id));
     let mut do_delete: Option<PathBuf> = None;
+
+    let mut yukari = false;
+    let mut asagi = false;
+    if !ctx.wants_keyboard_input() {
+        ctx.input(|i| {
+            if i.key_pressed(Key::ArrowUp) {
+                yukari = true;
+            } else if i.key_pressed(Key::ArrowDown) {
+                asagi = true;
+            }
+        });
+    }
+
     egui::Window::new(tr_en("Orijinal Kopyalar", "Original Copies"))
         .id(egui::Id::new("orijinal_liste_pencere"))
         .open(&mut open)
@@ -7106,14 +7096,20 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
                     }
                 }
                 ui.separator();
-                if ui.button(tr_en("Geri Al", "Undo")).clicked() {
-                    sonuc = OrijinalIslem::GeriAl;
+                let liste_dolu = !list.is_empty();
+                if ui
+                    .add_enabled(liste_dolu, egui::Button::new(tr_en("▲ Yukarı", "▲ Up")))
+                    .clicked()
+                {
+                    yukari = true;
                 }
-                if ui.button(tr_en("İleri Al", "Redo")).clicked() {
-                    sonuc = OrijinalIslem::IleriAl;
+                if ui
+                    .add_enabled(liste_dolu, egui::Button::new(tr_en("▼ Aşağı", "▼ Down")))
+                    .clicked()
+                {
+                    asagi = true;
                 }
             });
-
             ui.separator();
             if list.is_empty() {
                 ui.label(tr_en(
@@ -7146,11 +7142,13 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
                             .and_then(|x| x.to_str())
                             .and_then(|x| x.rsplit_once("__").map(|(_, t)| t.to_string()))
                             .unwrap_or_default();
-                        if ui
+                        let lbl_resp = ui
                             .selectable_label(secili, name)
-                            .on_hover_text(tarih)
-                            .clicked()
-                        {
+                            .on_hover_text(tarih);
+                        if secili && (yukari || asagi) {
+                            lbl_resp.scroll_to_me(Some(egui::Align::Center));
+                        }
+                        if lbl_resp.clicked() {
                             sonuc = if secili {
                                 OrijinalIslem::OnizlemeKapat
                             } else {
@@ -7175,6 +7173,24 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
                 }
             });
         });
+
+    if !list.is_empty() && (yukari || asagi) {
+        let cur_idx = onizlenen.and_then(|sel| list.iter().position(|p| p.as_path() == sel));
+        let next_idx = match (cur_idx, yukari) {
+            (Some(i), true) => {
+                if i == 0 {
+                    list.len() - 1
+                } else {
+                    i - 1
+                }
+            }
+            (Some(i), false) => (i + 1) % list.len(),
+            (None, true) => list.len() - 1,
+            (None, false) => 0,
+        };
+        sonuc = OrijinalIslem::Onizle(list[next_idx].clone());
+    }
+
     if let Some(p) = do_delete {
         // Yalnızca "orijinaller" klasöründeki yedek silinir; asıl kalıp dosyasına dokunulmaz.
         let _ = std::fs::remove_file(&p);
@@ -7200,6 +7216,7 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
     });
     sonuc
 }
+
 
 
 fn html_escape(s: &str) -> String {
