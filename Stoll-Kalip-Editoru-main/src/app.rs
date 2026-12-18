@@ -1630,12 +1630,14 @@ impl KalipEditorApp {
     }
 
     /// Sürüklenen elemanın (src_elem) çizgilerini aktif tabloya (Sol/Sağ) yazar.
-    fn drop_element_lines(&mut self, src_elem: usize) {
+    fn drop_element_lines(&mut self, src_elem: usize, hedef: Option<(LineSide, usize)>) {
         let dst_elem = self.state.selected_elem;
         if src_elem == dst_elem || src_elem >= self.doc.elements.len() {
             return;
         }
-        let side = self.state.table_mode.side();
+        let side = hedef
+            .map(|(sd, _)| sd)
+            .unwrap_or_else(|| self.state.table_mode.side());
         let (mut src_lines, _src_side) = (
             self.doc.elements[src_elem].lines(side).to_vec(),
             side,
@@ -1665,15 +1667,18 @@ impl KalipEditorApp {
             .get(dst_elem)
             .map(|e| e.lines(side).len())
             .unwrap_or(0);
-        let hedef = self
-            .state
-            .selected_rows
-            .iter()
-            .copied()
-            .min()
-            .or_else(|| self.state.primary_row())
-            .unwrap_or(cur_len)
-            .min(cur_len);
+        let hedef = match hedef {
+            Some((_, r)) => r.min(cur_len),
+            None => self
+                .state
+                .selected_rows
+                .iter()
+                .copied()
+                .min()
+                .or_else(|| self.state.primary_row())
+                .unwrap_or(cur_len)
+                .min(cur_len),
+        };
         let preserve_temel = dst_elem == 0
             && self
                 .doc
@@ -7073,8 +7078,17 @@ impl eframe::App for KalipEditorApp {
             .response
             .dnd_release_payload::<ElementDragPayload>()
         {
-            self.drop_element_lines(p.0);
+            self.drop_element_lines(p.0, None);
         }
+        }
+
+        // Tabloya bırakılan eleman (grid_table.rs bırakılan tablo + satırı bildirir)
+        if let Some((src, is_left, row)) = ctx.data_mut(|d| {
+            d.remove_temp::<(usize, bool, usize)>(egui::Id::new("elem_drop_req"))
+        }) {
+            let sd = if is_left { LineSide::Left } else { LineSide::Right };
+            self.state.active_table_side = sd;
+            self.drop_element_lines(src, Some((sd, row)));
         }
 
         // Satır ekleyerek yapıştır isteği (buton / Ctrl+Alt+V)
