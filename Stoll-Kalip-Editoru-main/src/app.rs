@@ -5821,6 +5821,7 @@ fn show_side_menu(
     compare_active: bool,
     state: &mut crate::ui::UiState,
     actions: &mut Vec<AppAction>,
+    density_base_mm: f64,
 ) {
     let open_id = egui::Id::new("yan_menu_acik");
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(true));
@@ -5975,7 +5976,7 @@ fn show_side_menu(
     }
 
     ctx.data_mut(|d| d.insert_temp(open_id, open));
-    show_olcu_window(ctx);
+    show_olcu_window(ctx, actions, density_base_mm);
 }
 
 /// Ölçü formundaki parça alanları: (Etiket, true = EN PANEL / false = BOY PANEL).
@@ -6056,6 +6057,10 @@ fn olcu_14gg_panel(ui: &mut egui::Ui, values: &mut OlcuValues) -> bool {
             .to_string(),
         None => String::new(),
     };
+    let format_2 = |value: Option<f64>| match value {
+        Some(v) => format!("{v:.2}"),
+        None => String::new(),
+    };
     let text = |s: &str| egui::RichText::new(s).font(bold_font(12.0));
     let mut changed = false;
 
@@ -6069,7 +6074,7 @@ fn olcu_14gg_panel(ui: &mut egui::Ui, values: &mut OlcuValues) -> bool {
 
     ui.group(|ui| {
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new("14GG").font(bold_font(18.0)));
+            ui.label(egui::RichText::new(tr_en("KALIP", "SHAPE")).font(bold_font(18.0)));
             egui::Grid::new("olcu_tablosu_14gg")
                 .spacing(vec2(6.0, 6.0))
                 .show(ui, |ui| {
@@ -6125,7 +6130,7 @@ fn olcu_14gg_panel(ui: &mut egui::Ui, values: &mut OlcuValues) -> bool {
                         let cm = parse(&values[cm_index]);
                         let may = parse(&values[may_index]);
                         let half = format(may.map(|m| m / 2.0));
-                        let per_cm = format(may.zip(cm).map(|(m, c)| m / c));
+                        let per_cm = format_2(may.zip(cm).map(|(m, c)| m / c));
                         for (col_idx, mut result) in [half, per_cm].into_iter().enumerate() {
                             ui.add(
                                 egui::TextEdit::singleline(&mut result)
@@ -6225,8 +6230,25 @@ ui.end_row();
 });
 changed
 }
-/// "Ölçü" formu: 14GG EN/BOY oranları ve parça ölçüleri otomatik hesaplanır.
-fn show_olcu_window(ctx: &egui::Context) {
+/// EN PANEL ve BOY PANEL'deki 1 CM may sayısı (MAY / CM), 2 ondalığa yuvarlanmış: (en, boy).
+fn olcu_1cm_yogunluk(values: &OlcuValues) -> (Option<f64>, Option<f64>) {
+    let parse = |text: &str| {
+        text.trim()
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let per_cm = |cm: &str, may: &str| {
+        parse(may)
+            .zip(parse(cm))
+            .map(|(m, c)| ((m / c) * 100.0).round() / 100.0)
+    };
+    (per_cm(&values[0], &values[1]), per_cm(&values[2], &values[3]))
+}
+
+/// "Ölçü" formu: KALIP EN/BOY oranları ve parça ölçüleri otomatik hesaplanır.
+fn show_olcu_window(ctx: &egui::Context, actions: &mut Vec<AppAction>, density_base_mm: f64) {
     let open_id = egui::Id::new("olcu_formu_acik");
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
     if !open {
@@ -6248,7 +6270,8 @@ fn show_olcu_window(ctx: &egui::Context) {
     };
 
 let mut changed = false;
-egui::Window::new(tr_en("Ölçü (14GG)", "Measure (14GG)"))
+let mut write_density: Option<(Option<f64>, Option<f64>)> = None;
+egui::Window::new(tr_en("Ölçü (KALIP)", "Measure (SHAPE)"))
 .id(egui::Id::new("olcu_formu"))
 .open(&mut open)
 .collapsible(false)
@@ -6258,8 +6281,8 @@ egui::Window::new(tr_en("Ölçü (14GG)", "Measure (14GG)"))
 .show(ctx, |ui| {
 ui.label(
 egui::RichText::new(tr_en(
-"Üstte 14GG CM ve MAY yazın; alttaki kutulara CM girin, yan kutuda toplam MAY otomatik çıkar.",
-"Enter 14GG CM & ST at top; enter CM in the boxes below to get total stitches automatically.",
+"Üstte KALIP CM ve MAY yazın; alttaki kutulara CM girin, yan kutuda toplam MAY otomatik çıkar.",
+"Enter SHAPE CM & ST at top; enter CM in the boxes below to get total stitches automatically.",
 ))
 .font(bold_font(13.5)),
 );
@@ -6268,7 +6291,51 @@ ui.colored_label(Color32::RED, &error);
 }
 ui.separator();
 changed |= olcu_14gg_panel(ui, &mut values);
+
+ui.add_space(8.0);
+ui.separator();
+let (en_1cm, boy_1cm) = olcu_1cm_yogunluk(&values);
+let fmt2 = |v: Option<f64>| v.map(|x| format!("{x:.2}")).unwrap_or_else(|| "-".to_string());
+ui.label(
+egui::RichText::new(format!(
+"{}: {}   |   {}: {}",
+tr_en("EN", "WIDTH"),
+fmt2(en_1cm),
+tr_en("BOY", "HEIGHT"),
+fmt2(boy_1cm),
+))
+.font(bold_font(14.0)),
+);
+let can_write = en_1cm.is_some() || boy_1cm.is_some();
+if ui
+.add_enabled(
+can_write,
+egui::Button::new(
+egui::RichText::new(tr_en(
+"1 CM Yoğunluğa Yazdır",
+"Write to 1 CM Density",
+))
+.font(bold_font(14.0)),
+),
+)
+.on_hover_text(tr_en(
+"EN ve BOY PANEL'deki 1 CM may sayısını ana ekrandaki 1 cm yoğunluk En / Boy alanlarına yazar (ör. 3.00).",
+"Writes the 1 CM stitch counts to the main screen 1 cm density Width / Height fields (e.g. 3.00).",
+))
+.clicked()
+{
+write_density = Some((en_1cm, boy_1cm));
+}
 });
+if let Some((en_1cm, boy_1cm)) = write_density {
+let factor = (density_base_mm / 10.0).max(0.1);
+// 2 ondalığa yuvarla: 3.0 değil 3.00 olarak yazılsın.
+let to_header = |v: f64| ((v * factor) * 100.0).round() / 100.0;
+actions.push(AppAction::SetDensity {
+density_x: en_1cm.map(to_header),
+density_y: boy_1cm.map(to_header),
+});
+}
 if changed {
 error = match save_olcu_values(&values) {
 Ok(()) => String::new(),
@@ -6875,6 +6942,7 @@ impl eframe::App for KalipEditorApp {
             self.compare.active,
             &mut self.state,
             &mut actions,
+            self.doc.header.density_base_mm,
         );
 
                  let onizlenen = self
