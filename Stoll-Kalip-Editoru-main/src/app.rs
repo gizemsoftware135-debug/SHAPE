@@ -7863,10 +7863,10 @@ fn eleman_tasi_dosyalari() -> Option<(PathBuf, PathBuf)> {
 }
 
 impl KalipEditorApp {
-    /// Seçili elemanı ortak dosyaya yazar; diğer penceredeki "Elemanı Al" bunu okur.
+      /// Seçili elemanı (1. eleman dahil) ortak dosyaya yazar; diğer penceredeki "Elemanı Al" bunu okur.
     fn eleman_gonder(&mut self) {
         let idx = self.state.selected_elem;
-             if idx >= self.doc.elements.len() {
+        if idx >= self.doc.elements.len() {
             self.state.set_status(
                 tr_en(
                     "Önce gönderilecek bir eleman seçin.",
@@ -7876,7 +7876,6 @@ impl KalipEditorApp {
             );
             return;
         }
-
         let Some((shp, txt)) = eleman_tasi_dosyalari() else {
             self.state.set_status("APPDATA", true);
             return;
@@ -7884,17 +7883,23 @@ impl KalipEditorApp {
         if let Some(dir) = shp.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        // Gerçek belgeye dokunmadan, kopyası üzerinden kaydedilir.
         let mut tmp = self.doc.clone();
         tmp.file_path = None;
         tmp.header.write_protected = false;
         match prepare_and_save_doc(&mut tmp, &shp, true) {
             Ok(_) => match std::fs::write(&txt, idx.to_string()) {
                 Ok(()) => self.state.set_status(
-                    tr_en(
-                        "Eleman gönderildi. Diğer pencerede 'Elemanı Al'a basın.",
-                        "Element sent. Press 'Receive Element' in the other window.",
-                    ),
+                    if is_en() {
+                        format!(
+                            "Element {} sent. Press 'Receive Element' in the other window.",
+                            idx + 1
+                        )
+                    } else {
+                        format!(
+                            "{}. eleman gönderildi. Diğer pencerede 'Elemanı Al'a basın.",
+                            idx + 1
+                        )
+                    },
                     false,
                 ),
                 Err(e) => self.state.set_status(e.to_string(), true),
@@ -7906,13 +7911,14 @@ impl KalipEditorApp {
         }
     }
 
-    /// Diğer pencerenin gönderdiği elemanı bu belgeye yeni eleman olarak ekler.
+
+    /// Diğer pencerenin gönderdiği elemanı, bu pencerede seçili olan elemanın yerine yazar.
     fn eleman_al(&mut self) {
         let Some((shp, txt)) = eleman_tasi_dosyalari() else {
             self.state.set_status("APPDATA", true);
             return;
         };
-        let Some(idx) = std::fs::read_to_string(&txt)
+        let Some(src_idx) = std::fs::read_to_string(&txt)
             .ok()
             .and_then(|t| t.trim().parse::<usize>().ok())
         else {
@@ -7935,42 +7941,63 @@ impl KalipEditorApp {
                 return;
             }
         };
-        let Some(el) = loaded.elements.get(idx).cloned() else {
+        let Some(src_el) = loaded.elements.get(src_idx).cloned() else {
             self.state.set_status(
                 tr_en("Gönderilen eleman bulunamadı.", "Sent element not found."),
                 true,
             );
             return;
         };
-        self.reset_element_scoped_modals();
-        self.push_undo(tr_en("Eleman al", "Receive element"));
-              let dst_idx = self.state.selected_elem;
+
+        let dst_idx = self.state.selected_elem;
         if dst_idx >= self.doc.elements.len() {
+            self.state.set_status(
+                tr_en(
+                    "Önce üzerine yazılacak hedef elemanı seçin.",
+                    "Select a target element to replace first.",
+                ),
+                true,
+            );
             return;
         }
-        el.index = self.doc.elements[dst_idx].index;
+
+        self.reset_element_scoped_modals();
+        self.push_undo(tr_en("Eleman al", "Receive element"));
+
         if dst_idx == 0 {
-            el.element_type_id = self.doc.elements[0].element_type_id;
-            if let Some(first) = el.left_lines.first_mut() {
+            let dst_el = &mut self.doc.elements[0];
+            dst_el.mirrored = src_el.mirrored;
+            dst_el.left_lines = src_el.left_lines;
+            dst_el.right_lines = src_el.right_lines;
+            dst_el.left_points = src_el.left_points;
+            dst_el.right_points = src_el.right_points;
+            dst_el.has_left_points_section = src_el.has_left_points_section;
+            dst_el.has_right_points_section = src_el.has_right_points_section;
+            if let Some(first) = dst_el.left_lines.first_mut() {
                 first.function = LineFunction::BaseLine;
             }
-            if let Some(first) = el.right_lines.first_mut() {
+            if let Some(first) = dst_el.right_lines.first_mut() {
                 first.function = LineFunction::BaseLine;
             }
+        } else {
+            self.doc.elements[dst_idx] = src_el;
         }
-        self.doc.elements[dst_idx] = el;
+
         sync_all_mirrored_elements(&mut self.doc);
         auto_sync_closing_lines(&mut self.doc);
         self.doc.dirty = true;
         self.state.selected_elem = dst_idx;
-
         self.state.table_mode = TableMode::LeftLines;
         self.state.active_table_side = LineSide::Left;
         self.state.selected_rows.clear();
         self.state.focused_cell = None;
         self.clamp_selection_after_doc_change();
         self.state.set_status(
-            tr_en("Eleman alındı.", "Element received."),
+            if is_en() {
+                format!("Element {} replaced with received element.", dst_idx + 1)
+            } else {
+                format!("Gönderilen eleman {}. elemanın yerine alındı.", dst_idx + 1)
+            },
             false,
         );
     }
