@@ -1,4 +1,4 @@
-﻿use egui::{pos2, vec2, Align2, Color32, CornerRadius, Frame, Key, Margin, Rect, Sense, Stroke, Ui};
+use egui::{pos2, vec2, Align2, Color32, CornerRadius, Frame, Key, Margin, Rect, Sense, Stroke, Ui};
 
 use stoll_kalip_editoru::catalog::{StandardPreset, StollCatalog};
 use stoll_kalip_editoru::i18n::tr_en;
@@ -1101,6 +1101,48 @@ fn show_lines_grid_for_side(
                     let canvas_w = total_w.max(ui.available_width());
                     let (grid_rect, _) =
                         ui.allocate_exact_size(vec2(canvas_w, canvas_h), Sense::hover());
+
+                    // ── Sol panelden sürüklenen eleman: bırakılan satıra ekle ──────────
+                    if !read_only_mirrored
+                        && egui::DragAndDrop::has_payload_of_type::<crate::app::ElementDragPayload>(
+                            ui.ctx(),
+                        )
+                    {
+                        let vis_rect = grid_rect.intersect(ui.clip_rect());
+                        if let Some(pp) = ui.input(|i| i.pointer.interact_pos()) {
+                            if vis_rect.contains(pp) {
+                                let rel = pp.y - (grid_rect.top() + header_h);
+                                let drop_row = ((rel / row_h).round().max(0.0) as usize).min(row_count);
+                                let line_y = grid_rect.top() + header_h + drop_row as f32 * row_h;
+                                ui.painter().line_segment(
+                                    [
+                                        pos2(grid_rect.left(), line_y),
+                                        pos2(grid_rect.right(), line_y),
+                                    ],
+                                    Stroke::new(3.0_f32, Color32::from_rgb(0x25, 0x63, 0xEB)),
+                                );
+                                ui.painter().rect_filled(
+                                    vis_rect,
+                                    CornerRadius::ZERO,
+                                    Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 18),
+                                );
+                                if ui.input(|i| i.pointer.any_released()) {
+                                    if let Some(p) = egui::DragAndDrop::take_payload::<
+                                        crate::app::ElementDragPayload,
+                                    >(ui.ctx())
+                                    {
+                                        let is_left = side == LineSide::Left;
+                                        ui.ctx().data_mut(|d| {
+                                            d.insert_temp(
+                                                egui::Id::new("elem_drop_req"),
+                                                (p.0, is_left, drop_row),
+                                            )
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if ui.rect_contains_pointer(grid_rect) {
                         let notch_steps: i32 = ui.input(|i| {
