@@ -2293,15 +2293,6 @@ fn horizontal_outer_span_near_y(poly: &[(f64, f64)], y: f64) -> Option<(f64, f64
 }
 
 
-fn horizontal_outer_span_near_y(poly: &[(f64, f64)], y: f64) -> Option<(f64, f64)> {
-    let xs = ray_crossings_horizontal(y, poly);
-    if xs.len() >= 2 {
-        Some((xs[0], *xs.last().unwrap()))
-    } else {
-        None
-    }
-}
-
 fn ray_crossings_vertical(x: f64, poly: &[(f64, f64)]) -> Vec<f64> {
     let n = poly.len();
     let mut ys = Vec::new();
