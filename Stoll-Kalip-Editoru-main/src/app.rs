@@ -847,6 +847,11 @@ impl KalipEditorApp {
                 paths.push(p);
             }
         }
+        // Kapatılan (artık açık olmayan) kalıpları "sorulmuş" listesinden çıkar:
+        // aynı kalıp yeniden açılınca (hangi yoldan açılırsa açılsın) tekrar sorulur.
+        self.yedeklenen.retain(|y| paths.contains(y));
+        // Onay bekleyen ama kapatılmış kalıpları da düşür
+        self.orijinal_onay_bekleyen.retain(|y| paths.contains(y));
         let orij_dir = orijinal_kopya_dir();
         for p in paths {
             if let Some(ref d) = orij_dir {
@@ -873,30 +878,114 @@ impl KalipEditorApp {
             .and_then(|x| x.to_str())
             .unwrap_or("")
             .to_string();
+        let ayni_var = !orijinal_ayni_adli(&p).is_empty();
         let mut karar: Option<bool> = None;
-        egui::Window::new(tr_en("Orijinal Kopyalar", "Original Copies"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        let mavi = Color32::from_rgb(0x1E, 0x6F, 0xD9);
+        let yesil = Color32::from_rgb(0x1B, 0x9E, 0x4B);
+        let kirmizi = Color32::from_rgb(0xD9, 0x3A, 0x2F);
+        let turuncu = Color32::from_rgb(0xE6, 0x7E, 0x00);
+
+        // Arka planı karart ve tıklamaları engelle (pencere net görünsün)
+        let ekran = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("orijinal_onay_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(ekran.min)
             .show(ctx, |ui| {
-                ui.label(if is_en() {
-                    format!("Add \"{ad}\" to the Original Copies list?")
-                } else {
-                    format!("\"{ad}\" Orijinal Kopyalar listesine eklensin mi?")
-                });
-                ui.add_space(6.0);
+                let (rect, _) = ui.allocate_exact_size(ekran.size(), egui::Sense::click_and_drag());
+                ui.painter()
+                    .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
+            });
+
+        egui::Window::new(
+            egui::RichText::new(tr_en("  ORİJİNAL KOPYALAR  ", "  ORIGINAL COPIES  "))
+                .size(22.0)
+                .strong()
+                .color(Color32::WHITE)
+                .background_color(mavi),
+        )
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            Frame::new()
+                .fill(Color32::from_rgb(0xF4, 0xF9, 0xFF))
+                .stroke(Stroke::new(4.0_f32, mavi))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(24)),
+        )
+        .show(ctx, |ui| {
+            ui.set_min_width(520.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(if ayni_var {
+                        tr_en(
+                            "Aynı isimde kopya var. Üzerine yazılsın mı?",
+                            "A copy with the same name exists. Overwrite it?",
+                        )
+                    } else {
+                        tr_en(
+                            "Açılan kalıp Orijinal Kopyalar listesine eklensin mi?",
+                            "Add the opened pattern to the Original Copies list?",
+                        )
+                    })
+                    .size(22.0)
+                    .strong()
+                    .color(Color32::from_rgb(0x1F, 0x29, 0x37)),
+                );
+                ui.add_space(14.0);
+                ui.label(egui::RichText::new(&ad).size(26.0).strong().color(turuncu));
+                ui.add_space(22.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr_en("Evet, ekle", "Yes, add")).clicked() {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    let toplam = 2.0 * 270.0 + 20.0;
+                    ui.add_space(((ui.available_width() - toplam) / 2.0).max(0.0));
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(if ayni_var {
+                                    tr_en("EVET, ÜZERİNE YAZ", "YES, OVERWRITE")
+                                } else {
+                                    tr_en("EVET, EKLE", "YES, ADD")
+                                })
+                                    .size(22.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(yesil)
+                            .corner_radius(CornerRadius::same(8))
+                            .min_size(vec2(270.0, 56.0)),
+                        )
+                        .clicked()
+                    {
                         karar = Some(true);
                     }
-                    if ui.button(tr_en("Hayır", "No")).clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(tr_en("HAYIR", "NO"))
+                                    .size(22.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(kirmizi)
+                            .corner_radius(CornerRadius::same(8))
+                            .min_size(vec2(270.0, 56.0)),
+                        )
+                        .clicked()
+                    {
                         karar = Some(false);
                     }
                 });
             });
+        });
         if let Some(evet) = karar {
             self.orijinal_onay_bekleyen.remove(0);
             if evet {
+                // Aynı adlı kopya varsa önce silinir (üzerine yazma), yoksa yeni eklenir
+                for eski in orijinal_ayni_adli(&p) {
+                    let _ = std::fs::remove_file(eski);
+                }
                 let _ = backup_original_file(&p);
             }
         }
@@ -1083,6 +1172,8 @@ impl KalipEditorApp {
 
     fn open_file_from_path(&mut self, path: PathBuf) {
         if let Some(existing_idx) = self.find_open_doc_by_path(&path) {
+            // Her açışta sorulsun: zaten açık kalıp yeniden açılsa da onay penceresi çıkar
+            self.yedeklenen.remove(&path);
             self.switch_to_doc(existing_idx);
             return;
         }
@@ -7253,6 +7344,30 @@ fn backup_original_file(src: &std::path::Path) -> Option<PathBuf> {
     let out = dir.join(format!("{prefix}{}.{ext}", zaman_damgasi()));
     std::fs::write(&out, bytes).ok()?;
     Some(out)
+}
+
+/// `orijinaller` klasöründe aynı kalıp adıyla (`AD__tarih.uzantı`) kayıtlı kopyalar.
+fn orijinal_ayni_adli(src: &std::path::Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    let Some(dir) = orijinal_kopya_dir() else {
+        return v;
+    };
+    let Some(stem) = src.file_stem().and_then(|s| s.to_str()) else {
+        return v;
+    };
+    let prefix = format!("{stem}__");
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if let Some(rest) = n.strip_prefix(&prefix) {
+                // geri kalan tarih damgasıyla (YYYY-...) başlamalı
+                if rest.get(..4).map_or(false, |h| h.chars().all(|c| c.is_ascii_digit())) {
+                    v.push(e.path());
+                }
+            }
+        }
+    }
+    v
 }
 
 fn list_originals() -> Vec<PathBuf> {
