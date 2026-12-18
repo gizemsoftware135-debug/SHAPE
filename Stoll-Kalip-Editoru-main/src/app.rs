@@ -248,7 +248,9 @@ pub struct KalipEditorApp {
     yedeklenen: std::collections::HashSet<PathBuf>,
     /// "Orijinal Kopyalar" penceresinde seçili kopyanın ön izleme belgesi (asıl belgeden bağımsız).
     orijinal_onizleme: Option<(PathBuf, FormDocument, Arc<DocumentGeometry>)>,
-    orijinal_gw: GraphicsWindowState,
+    /// Ön izleme, editörle aynı çizim kodunu (CadCanvasState) kullanır; kendi durumu vardır.
+    orijinal_canvas: CadCanvasState,
+    orijinal_state: UiState,
     capture: Option<CaptureSequence>,
     last_title: String,
     allow_close: bool,
@@ -472,7 +474,8 @@ impl KalipEditorApp {
             cached_geom: None,
             yedeklenen: std::collections::HashSet::new(),
             orijinal_onizleme: None,
-            orijinal_gw: GraphicsWindowState::default(),
+            orijinal_canvas: CadCanvasState::default(),
+            orijinal_state: UiState::default(),
             capture,
             last_title: String::new(),
             allow_close: false,
@@ -1096,8 +1099,13 @@ impl KalipEditorApp {
     /// Seçilen kopyayı yalnızca ön izleme için okur (düzenleyiciye dokunmaz).
     fn orijinal_onizleme_yukle(&mut self, p: PathBuf) {
         match load_file(&p) {
-            Ok(d) => {
+            Ok(mut d) => {
+                // Başlıkta tarih damgalı yedek yolu değil, kalıbın özgün adı görünsün.
+                d.file_path = None;
+                d.header.name = orijinal_gorunen_ad(&p);
                 let g = Arc::new(evaluate_document_geometry(&d));
+                self.orijinal_canvas.reset_view();
+                self.orijinal_canvas.clear_drag();
                 self.orijinal_onizleme = Some((p, d, g));
             }
             Err(e) => {
@@ -1110,7 +1118,9 @@ impl KalipEditorApp {
         }
     }
 
-    /// Ön izleme belgesini mevcut "Kesim:" grafik penceresiyle çizer.
+    /// Ön izleme belgesini editördeki kalıp çizimiyle (aynı ölçek ve oran) çizer.
+    /// Her karede belgenin kopyası çizildiği için ön izlemede yapılan hiçbir şey asıl
+    /// belgeye ya da editör durumuna işlemez.
     fn orijinal_onizleme_goster(&mut self, ctx: &egui::Context) {
         let liste_acik = ctx.data(|d| {
             d.get_temp::<bool>(egui::Id::new("orijinal_liste_acik"))
@@ -1120,15 +1130,29 @@ impl KalipEditorApp {
             self.orijinal_onizleme = None;
             return;
         }
-        let mut kapandi = false;
+        let mut acik = true;
         if let Some((_, doc, geom)) = self.orijinal_onizleme.as_ref() {
-            let eski = self.state.show_graphics;
-            self.state.show_graphics = true;
-            self.orijinal_gw.show(ctx, doc, &**geom, &mut self.state);
-            kapandi = !self.state.show_graphics;
-            self.state.show_graphics = eski;
+            let baslik = format!(
+                "{}: {}",
+                tr_en("Kesim", "Shape"),
+                doc_display_title(doc)
+            );
+            let mut gecici_doc = doc.clone();
+            let mut gecici_undo = UndoStack::new(1);
+            let canvas = &mut self.orijinal_canvas;
+            let gecici_state = &mut self.orijinal_state;
+            egui::Window::new(baslik)
+                .id(egui::Id::new("orijinal_onizleme_penceresi"))
+                .open(&mut acik)
+                .default_size(vec2(560.0, 620.0))
+                .min_size(vec2(320.0, 300.0))
+                .resizable(true)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    let _ = canvas.show(ui, &mut gecici_doc, &**geom, &mut gecici_undo, gecici_state);
+                });
         }
-        if kapandi {
+        if !acik {
             self.orijinal_onizleme = None;
         }
     }
@@ -6528,6 +6552,7 @@ impl eframe::App for KalipEditorApp {
                 self.orijinal_kopyayi_ac(p);
             }
             OrijinalIslem::Onizle(p) => self.orijinal_onizleme_yukle(p),
+            OrijinalIslem::OnizlemeKapat => self.orijinal_onizleme = None,
             OrijinalIslem::GeriAl => actions.push(AppAction::Undo),
             OrijinalIslem::IleriAl => actions.push(AppAction::Redo),
             OrijinalIslem::Yok => {}
@@ -7024,6 +7049,7 @@ enum OrijinalIslem {
     Yok,
     Ac(PathBuf),
     Onizle(PathBuf),
+    OnizlemeKapat,
     GeriAl,
     IleriAl,
 }
@@ -7086,7 +7112,12 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
                             .selectable_label(secili, tr_en("Ön İzle", "Preview"))
                             .clicked()
                         {
-                            sonuc = OrijinalIslem::Onizle(p.clone());
+                            // Seçili kopyada tekrar basılırsa ön izleme kapanır.
+                            sonuc = if secili {
+                                OrijinalIslem::OnizlemeKapat
+                            } else {
+                                OrijinalIslem::Onizle(p.clone())
+                            };
                         }
                         // Listede kalıbın kaydedildiği özgün ad görünür (tarih damgası değil).
                         let name = orijinal_gorunen_ad(p);
@@ -7100,7 +7131,11 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
                             .on_hover_text(tarih)
                             .clicked()
                         {
-                            sonuc = OrijinalIslem::Onizle(p.clone());
+                            sonuc = if secili {
+                                OrijinalIslem::OnizlemeKapat
+                            } else {
+                                OrijinalIslem::Onizle(p.clone())
+                            };
                         }
                         if pending_del.as_ref() == Some(p) {
                             ui.colored_label(
