@@ -896,12 +896,14 @@ impl KalipEditorApp {
                     .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
             });
 
-            egui::Window::new(
+                  let baslik_lacivert = Color32::from_rgb(0x1E, 0x3A, 0x8A);
+        let zemin_acik_mavi = Color32::from_rgb(0xE8, 0xF1, 0xFC);
+        egui::Window::new(
             egui::RichText::new(tr_en("  Orijinal Kopyalar  ", "  Original Copies  "))
                 .size(13.5)
                 .strong()
                 .color(Color32::WHITE)
-                .background_color(mavi),
+                .background_color(baslik_lacivert),
         )
         .order(egui::Order::Foreground)
         .collapsible(false)
@@ -909,11 +911,18 @@ impl KalipEditorApp {
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(
             Frame::new()
-                .fill(Color32::from_rgb(0xF8, 0xFA, 0xFC))
-                .stroke(Stroke::new(2.0_f32, mavi))
+                .fill(zemin_acik_mavi)
+                .stroke(Stroke::new(2.0_f32, baslik_lacivert))
                 .corner_radius(CornerRadius::same(10))
+                .shadow(egui::Shadow {
+                    offset:,
+                    blur: 18,
+                    spread: 1,
+                    color: Color32::from_black_alpha(70),
+                })
                 .inner_margin(Margin::same(16)),
         )
+
         .show(ctx, |ui| {
             ui.set_min_width(380.0);
             ui.vertical_centered(|ui| {
@@ -6313,14 +6322,33 @@ fn show_olcu_window(ctx: &egui::Context, actions: &mut Vec<AppAction>, density_b
 
 let mut changed = false;
 let mut write_density: Option<(Option<f64>, Option<f64>)> = None;
-egui::Window::new(tr_en("Ölçü (KALIP)", "Measure (SHAPE)"))
+egui::Window::new(
+    egui::RichText::new(tr_en("  Ölçü (KALIP)  ", "  Measure (SHAPE)  "))
+        .font(bold_font(12.5))
+        .color(Color32::WHITE)
+        .background_color(Color32::from_rgb(0x1E, 0x40, 0xAF)),
+)
 .id(egui::Id::new("olcu_formu"))
 .open(&mut open)
 .collapsible(false)
 .resizable(false)
 .pivot(egui::Align2::CENTER_CENTER)
 .default_pos(ctx.screen_rect().center())
+.frame(
+    Frame::new()
+        .fill(Color32::from_rgb(0xEA, 0xF2, 0xFB))
+        .stroke(Stroke::new(1.5_f32, Color32::from_rgb(0x1E, 0x40, 0xAF)))
+        .corner_radius(CornerRadius::same(8))
+        .shadow(egui::Shadow {
+            offset:,
+            blur: 14,
+            spread: 0,
+            color: Color32::from_black_alpha(45),
+        })
+        .inner_margin(Margin::same(12)),
+)
 .show(ctx, |ui| {
+
 ui.label(
 egui::RichText::new(tr_en(
 "Üstte KALIP CM ve MAY yazın; alttaki kutulara CM girin, yan kutuda toplam MAY otomatik çıkar.",
