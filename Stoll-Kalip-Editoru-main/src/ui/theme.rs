@@ -7,14 +7,15 @@
 pub mod colors {
     use egui::Color32;
 
-    /// Window shell background (`#EAEEF4` — soft eye-friendly slate)
-    pub const CHROME_BG: Color32 = Color32::from_rgb(0xEA, 0xEE, 0xF4);
-    /// Elevated card / menu bar background (`#F7F8FB` — soft off-white)
-    pub const CARD_BG: Color32 = Color32::from_rgb(0xF7, 0xF8, 0xFB);
-    /// Menu bar background (`#F7F8FB`)
-    pub const MENU_BG: Color32 = Color32::from_rgb(0xF7, 0xF8, 0xFB);
-    /// Editable input / cell background (`#FAFBFE` — soft near-white)
-    pub const INPUT_BG: Color32 = Color32::from_rgb(0xFA, 0xFB, 0xFE);
+      /// Window shell background (`#DDE6F2` — ferah buz mavisi-gri zemin)
+    pub const CHROME_BG: Color32 = Color32::from_rgb(0xDD, 0xE6, 0xF2);
+    /// Elevated card / menu bar background (`#F2F6FC` — açık buz mavisi kart)
+    pub const CARD_BG: Color32 = Color32::from_rgb(0xF2, 0xF6, 0xFC);
+    /// Menu bar background (`#E8EFF9` — üst menü şeridi)
+    pub const MENU_BG: Color32 = Color32::from_rgb(0xE8, 0xEF, 0xF9);
+    /// Editable input / cell background (`#FFFFFF` — net beyaz hücre)
+    pub const INPUT_BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+
     /// Disabled input / panel sunken background (`#EBEEF4`)
     pub const INPUT_DISABLED_BG: Color32 = Color32::from_rgb(0xEB, 0xEE, 0xF4);
     /// Read-only / greyed grid cell background (`#D4D8E0`)
