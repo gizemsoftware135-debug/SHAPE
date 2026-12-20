@@ -588,12 +588,23 @@ impl LinePropsDialogState {
         self.pending_m3_hover = None;
         self.pending_m3_drop = None;
 
-        if do_apply {
+               if do_apply {
+            if let Some(ref nar) = self.working.narrowing {
+                for m in &nar.modules {
+                    let norm = normalize_guid(&m.id);
+                    if norm == "{B2E4F6A1-2460-4246-8246-246246246246}" {
+                        self.queue_pending_local_module(norm, "L2 L4 L6 / R2 R4 R6".to_string());
+                    } else if norm == "{C3F6A9B2-3690-4369-8369-369369369369}" {
+                        self.queue_pending_local_module(norm, "L3 L6 L9 / R3 R6 R9".to_string());
+                    }
+                }
+            }
             let has_local_drops = !self.pending_local_modules.is_empty();
             let sides_changed = self.point_sides != self.orig_point_sides;
             if self.working != self.original || has_local_drops || sides_changed {
                 undo.push(tr_en("Çizgi özellikleri", "Line properties"), doc);
                 for (guid, name) in self.pending_local_modules.drain(..) {
+
                     let norm = normalize_guid(&guid);
                     if !norm.is_empty()
                         && norm != ZERO_GUID
