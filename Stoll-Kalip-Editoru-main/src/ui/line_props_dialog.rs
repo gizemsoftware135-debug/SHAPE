@@ -125,8 +125,6 @@ pub struct LinePropsDialogState {
     reglan_delayed: bool,
     /// Multi-stage narrowing mode (`çok kademeli`, `15677`) — switches Tab 1 to `Eksiltme M`.
     reglan_multistage: bool,
-    /// Multi-stage narrowing row interval (1, 2 or 3) for Reglan M.
-    reglan_step_rows: i32,
     /// Show all narrowing models across all structures (`Tüm modelleri göster`, `15681`).
     show_all_models: bool,
     /// K&W sleeve checkbox (`15675`) that disables `Genişlik` when checked.
@@ -176,7 +174,6 @@ impl Default for LinePropsDialogState {
             selected_struct: [0; 6],
             reglan_delayed: false,
             reglan_multistage: false,
-            reglan_step_rows: 2,
             show_all_models: false,
             kw_sleeve_no_width: false,
             bind_off_type_idx: 0,
@@ -295,13 +292,6 @@ impl LinePropsDialogState {
                             m.fair_isle_status != 0 || catalog.is_narrowing_multistage_guid(&m.id)
                         })
                     });
-                self.reglan_step_rows = line
-                    .narrowing
-                    .as_ref()
-                    .and_then(|n| n.raw.get_raw("ReglanKademe"))
-                    .and_then(|v| v.trim().parse::<i32>().ok())
-                    .map(|v| v.clamp(1, 3))
-                    .unwrap_or(2);
                 self.show_all_models = false;
                 self.kw_sleeve_no_width = doc.header.cut_type == ShapeCutType::KwSleeves.to_id()
                     && line.narrowing.as_ref().is_some_and(|n| {
@@ -1316,7 +1306,7 @@ impl LinePropsDialogState {
         // GroupBox `Genel` (`222038.png`) with crisp vertical & horizontal dividers (`DLG-04`)
         let mut delayed_flag = self.reglan_delayed;
         let mut delayed_toggled = false;
-        let genel_top_h = if is_multi || is_kw_sleeve { 64.0 } else { 44.0 };
+        let genel_top_h = if is_kw_sleeve { 64.0 } else { 44.0 };
         let genel_bot_h = 24.0;
         win32_group_box_on(ui, tr_en("Genel", "General"), TAB_PANE_BG, |ui| {
             let group_top = ui.cursor().top();
@@ -1423,19 +1413,6 @@ impl LinePropsDialogState {
                         |ui| {
                             ui.set_min_size(vec2(right_w, genel_top_h));
                             win32_checkbox(ui, &mut is_multi, tr_en("çok kademeli", "multistage"));
-                            if is_multi {
-                                ui.horizontal(|ui| {
-                                    ui.label(tr_en("Kademe:", "Step:"));
-                                    for val in [1, 2, 3] {
-                                        win32_radio(
-                                            ui,
-                                            &mut self.reglan_step_rows,
-                                            val,
-                                            &val.to_string(),
-                                        );
-                                    }
-                                });
-                            }
                         },
                     );
                     ui.add_space(3.0);
@@ -1464,11 +1441,6 @@ impl LinePropsDialogState {
         });
         self.reglan_delayed = delayed_flag;
         props.execute_delayed = delayed_flag;
-        if is_multi {
-            let kademe = self.reglan_step_rows.clamp(1, 3).to_string();
-            props.raw.raw_entries.retain(|(k, _)| k != "ReglanKademe");
-            props.raw.raw_entries.push(("ReglanKademe".to_string(), kademe));
-        }
         if delayed_toggled {
             props.raw.raw_entries.retain(|(k, _)| k != "VerzoegertAusfuehren");
         }
