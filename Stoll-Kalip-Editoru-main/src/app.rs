@@ -896,9 +896,9 @@ impl KalipEditorApp {
                     .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
             });
 
-        egui::Window::new(
-            egui::RichText::new(tr_en("  ORİJİNAL KOPYALAR  ", "  ORIGINAL COPIES  "))
-                .size(22.0)
+            egui::Window::new(
+            egui::RichText::new(tr_en("  Orijinal Kopyalar  ", "  Original Copies  "))
+                .size(13.5)
                 .strong()
                 .color(Color32::WHITE)
                 .background_color(mavi),
@@ -909,14 +909,33 @@ impl KalipEditorApp {
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .frame(
             Frame::new()
-                .fill(Color32::from_rgb(0xF4, 0xF9, 0xFF))
-                .stroke(Stroke::new(4.0_f32, mavi))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(24)),
+                .fill(Color32::from_rgb(0xF8, 0xFA, 0xFC))
+                .stroke(Stroke::new(2.0_f32, mavi))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(16)),
         )
         .show(ctx, |ui| {
-            ui.set_min_width(520.0);
+            ui.set_min_width(380.0);
             ui.vertical_centered(|ui| {
+                // Görsel rozet: mavi daire içinde kazak/kalıp ikonu
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::hover());
+                let p = ui.painter();
+                let c = icon_rect.center();
+                p.circle_filled(c, 21.0, Color32::from_rgb(0xDB, 0xEA, 0xFE));
+                p.circle_stroke(c, 21.0, Stroke::new(1.5_f32, mavi));
+                let b = 22.0_f32;
+                let tl = egui::pos2(c.x - b * 0.5, c.y - b * 0.45);
+                let pts: Vec<egui::Pos2> = [
+                    (0.05, 0.95), (0.05, 0.42), (0.20, 0.28), (0.20, 0.08),
+                    (0.36, 0.02), (0.50, 0.16), (0.64, 0.02), (0.80, 0.08),
+                    (0.80, 0.28), (0.95, 0.42), (0.95, 0.95),
+                ]
+                .iter()
+                .map(|&(x, y)| tl + vec2(x * b, y * b))
+                .collect();
+                p.add(egui::Shape::closed_line(pts, Stroke::new(2.0_f32, mavi)));
+
+                ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(if ayni_var {
                         tr_en(
@@ -929,32 +948,44 @@ impl KalipEditorApp {
                             "Add the opened pattern to the Original Copies list?",
                         )
                     })
-                    .size(22.0)
+                    .size(14.0)
                     .strong()
-                    .color(Color32::from_rgb(0x1F, 0x29, 0x37)),
+                    .color(Color32::from_rgb(0x1E, 0x29, 0x3B)),
                 );
+                ui.add_space(8.0);
+
+                // Dosya adı etiketi (açık turuncu kutu içinde kompakt görünüm)
+                Frame::new()
+                    .fill(Color32::from_rgb(0xFF, 0xF7, 0xED))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0xFD, 0xBA, 0x74)))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(12, 5))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(&ad).size(15.5).strong().color(turuncu));
+                    });
+
                 ui.add_space(14.0);
-                ui.label(egui::RichText::new(&ad).size(26.0).strong().color(turuncu));
-                ui.add_space(22.0);
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 20.0;
-                    let toplam = 2.0 * 270.0 + 20.0;
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let btn_w = 165.0_f32;
+                    let btn_h = 34.0_f32;
+                    let toplam = 2.0 * btn_w + 12.0;
                     ui.add_space(((ui.available_width() - toplam) / 2.0).max(0.0));
                     if ui
                         .add(
                             egui::Button::new(
                                 egui::RichText::new(if ayni_var {
-                                    tr_en("EVET, ÜZERİNE YAZ", "YES, OVERWRITE")
+                                    tr_en("Evet, Üzerine Yaz", "Yes, Overwrite")
                                 } else {
-                                    tr_en("EVET, EKLE", "YES, ADD")
+                                    tr_en("Evet, Ekle", "Yes, Add")
                                 })
-                                    .size(22.0)
-                                    .strong()
-                                    .color(Color32::WHITE),
+                                .size(13.5)
+                                .strong()
+                                .color(Color32::WHITE),
                             )
                             .fill(yesil)
-                            .corner_radius(CornerRadius::same(8))
-                            .min_size(vec2(270.0, 56.0)),
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(vec2(btn_w, btn_h)),
                         )
                         .clicked()
                     {
@@ -963,14 +994,14 @@ impl KalipEditorApp {
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new(tr_en("HAYIR", "NO"))
-                                    .size(22.0)
+                                egui::RichText::new(tr_en("Hayır", "No"))
+                                    .size(13.5)
                                     .strong()
                                     .color(Color32::WHITE),
                             )
                             .fill(kirmizi)
-                            .corner_radius(CornerRadius::same(8))
-                            .min_size(vec2(270.0, 56.0)),
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(vec2(btn_w, btn_h)),
                         )
                         .clicked()
                     {
@@ -979,6 +1010,7 @@ impl KalipEditorApp {
                 });
             });
         });
+
         if let Some(evet) = karar {
             self.orijinal_onay_bekleyen.remove(0);
             if evet {
