@@ -1522,8 +1522,6 @@ impl LinePropsDialogState {
         } else {
             PreviewCategory::Narrowing
         };
-        let mut stage_cnt = props.stitch_count.clamp(1, 3);
-        let mut stage_changed = false;
         win32_group_box_on(ui, tr_en("Modül düzeni", "Module arrangement"), TAB_PANE_BG, |ui| {
             if !is_multi {
                 // Stoll `DIALOG 4267`: radios map (before, with, after) -> (1, 4, 2)
@@ -1574,18 +1572,6 @@ impl LinePropsDialogState {
                             fair_isle_changed = true;
                         }
                     });
-                    ui.add_space(24.0);
-                    ui.vertical(|ui| {
-                        ui.label(tr_en("Kademe:", "Stages:"));
-                        let mut sc = stage_cnt;
-                        let r1 = win32_radio(ui, &mut sc, 1, "1");
-                        let r2 = win32_radio(ui, &mut sc, 2, "2");
-                        let r3 = win32_radio(ui, &mut sc, 3, "3");
-                        if r1.changed() || r2.changed() || r3.changed() {
-                            stage_cnt = sc;
-                            stage_changed = true;
-                        }
-                    });
                 });
             }
 
@@ -1609,10 +1595,6 @@ impl LinePropsDialogState {
                 None,
             );
         });
-
-        if is_multi && (stage_changed || multi_toggled) {
-            props.stitch_count = stage_cnt;
-        }
 
         self.selected_struct[0] = cur_struct;
         props.for_all_structures = if is_multi {
