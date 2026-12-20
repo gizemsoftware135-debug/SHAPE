@@ -332,7 +332,7 @@ impl StollCatalog {
 
         catalog.reload_for_cut_type(cut_type);
 
-             if let Some(root) = stoll_root {
+        if let Some(root) = stoll_root {
             // Index strictly from Stoll DB trees in exact `M3_MOD_DirChildren` display order.
             // Harvest `defaultform*.shp` only into the metadata cache so deleted/legacy GUIDs
             // resolve cleanly without polluting any structure dropdown or changing DB order.
@@ -342,14 +342,7 @@ impl StollCatalog {
             for (k, v) in builtin_modules_map() {
                 catalog.modules_by_guid.entry(k).or_insert(v);
             }
-            // Çoklu reglan (NarrowingMultistage) özel seçeneklerini açılır listeye ekle
-            for &(guid, _name, cat, struct_id) in builtin_module_entries() {
-                if cat == ModuleCategory::NarrowingMultistage {
-                    catalog.register_category_guid(cat, struct_id, guid);
-                }
-            }
         } else {
-
             // Offline fallback when no Stoll M1plus installation is present on disk
             for &(guid, _name, cat, struct_id) in builtin_module_entries() {
                 catalog.register_category_guid(cat, struct_id, guid);
@@ -1542,9 +1535,6 @@ fn builtin_module_entries() -> &'static [(&'static str, &'static str, ModuleCate
     &[
         ("{D52E8466-70AD-11D3-BE0D-00A0C9ECEF97}", "L-R separate transfer (Structure single jersey)", ModuleCategory::Narrowing, Some(0)),
         ("{70037774-DA09-11D3-BE14-00A0C9D4B941}", "L-R combined transfer (Structure single jersey)", ModuleCategory::Narrowing, Some(0)),
-        ("{B2E4F6A1-2460-4246-8246-246246246246}", "L2 L4 L6 / R2 R4 R6", ModuleCategory::NarrowingMultistage, None),
-        ("{C3F6A9B2-3690-4369-8369-369369369369}", "L3 L6 L9 / R3 R6 R9", ModuleCategory::NarrowingMultistage, None),
-
         ("{D52E8467-70AD-11D3-BE0D-00A0C9ECEF97}", "Standard (Structure double jersey)", ModuleCategory::Narrowing, Some(1)),
         ("{8BA020E3-AFBA-46F4-99A5-9DD47B54703E}", "Front stitch with transfer", ModuleCategory::FadeOut, Some(0)),
         ("{31BB46CF-D6F2-11D2-AE4D-0000F8081442}", "MG Loop v with trfr", ModuleCategory::FadeOut, Some(6)),
