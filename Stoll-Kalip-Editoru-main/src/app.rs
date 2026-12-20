@@ -909,20 +909,15 @@ impl KalipEditorApp {
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
+               .frame(
             Frame::new()
                 .fill(zemin_acik_mavi)
                 .stroke(Stroke::new(2.0_f32, baslik_lacivert))
                 .corner_radius(CornerRadius::same(10))
-                              .shadow(egui::Shadow {
-                    offset:,
-                    blur: 18,
-                    spread: 1,
-                    color: Color32::from_black_alpha(70),
-                })
-
+                .shadow(crate::ui::modal_shadow())
                 .inner_margin(Margin::same(16)),
         )
+
 
         .show(ctx, |ui| {
             ui.set_min_width(380.0);
@@ -6340,15 +6335,10 @@ egui::Window::new(
         .fill(Color32::from_rgb(0xEA, 0xF2, 0xFB))
         .stroke(Stroke::new(1.5_f32, Color32::from_rgb(0x1E, 0x40, 0xAF)))
         .corner_radius(CornerRadius::same(8))
-               .shadow(egui::Shadow {
-            offset:,
-            blur: 14,
-            spread: 0,
-            color: Color32::from_black_alpha(45),
-        })
-
+        .shadow(crate::ui::modal_shadow())
         .inner_margin(Margin::same(12)),
 )
+
 .show(ctx, |ui| {
 
 ui.label(
