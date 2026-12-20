@@ -131,7 +131,7 @@ pub struct LinePropsDialogState {
     kw_sleeve_no_width: bool,
     /// Selected `Remayözleme-tipi` index (`0 = Modül`, `1 = RA`).
     bind_off_type_idx: usize,
-    /// Kademeli remayözleme sıra adımı (`1 = L1,L2,L3`, `2 = L2,L4,L6`, `3 = L3,L6,L9`).
+    /// Kademeli remayözleme sıra adımı (1 / 2 / 3).
     bind_off_step_rows: i32,
     /// Selected connection point row on Tab 7 (`Bağlantılar`).
     selected_conn_idx: Option<usize>,
@@ -633,24 +633,7 @@ impl LinePropsDialogState {
                     .unwrap_or(false);
                 if let Some(el) = doc.elements.get_mut(req.elem_idx) {
                     if let Some(target) = el.lines_mut(req.side).get_mut(req.line_idx) {
-                        // Kademe seçimini working kopyasına da yaz ki Uygula sonrasında
-                        // özgün/çalışma karşılaştırması doğru kalsın.
-                        if self.working.function == LineFunction::BindOff
-                            && self.working.rows > 0
-                            && self.working.stitches != 0
-                        {
-                            let bo = self.working.binding_off.get_or_insert_with(Default::default);
-                            bo.raw.set_raw(
-                                "KademeSira",
-                                self.bind_off_step_rows.clamp(1, 3).to_string(),
-                            );
-                        }
                         *target = self.working.clone();
-                        kademeli_remayozleme_hesapla(
-                            target,
-                            &doc.header,
-                            self.bind_off_step_rows,
-                        );
                         doc.dirty = true;
                     }
                     if req.side == LineSide::Left && el.mirrored {
@@ -837,20 +820,9 @@ impl LinePropsDialogState {
                 ui.add_space(8.0);
 
                 // Compute dirty AFTER tab body so focus-loss numeric commits enable `Uygula` immediately!
-                let orig_step = self
-                    .original
-                    .binding_off
-                    .as_ref()
-                    .and_then(|b| b.raw.get_raw("KademeSira"))
-                    .and_then(|v| v.trim().parse::<i32>().ok())
-                    .map(|v| v.clamp(1, 3))
-                    .unwrap_or(2);
                 let is_dirty = self.working != self.original
                     || !self.pending_local_modules.is_empty()
-                    || self.point_sides != self.orig_point_sides
-                    || (self.working.function == LineFunction::BindOff
-                        && self.working.rows > 0
-                        && self.bind_off_step_rows != orig_step);
+                    || self.point_sides != self.orig_point_sides;
 
                 // ── 3. Footer Buttons: Tamam | İptal | Uygula | Yardım ──────────
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1877,6 +1849,7 @@ impl LinePropsDialogState {
         let mut props = self.working.binding_off.clone().unwrap_or_default();
         let before_props = props.clone();
 
+        let mut kademe_degisti = false;
         win32_group_box_on(ui, tr_en("Genel", "General"), TAB_PANE_BG, |ui| {
             ui.horizontal(|ui| {
                 win32_checkbox(
@@ -1887,10 +1860,20 @@ impl LinePropsDialogState {
                 ui.add_space(24.0);
                 ui.label(tr_en("Kademe Sırası:", "Step Rows:"));
                 for val in [1, 2, 3] {
-                    win32_radio(ui, &mut self.bind_off_step_rows, val, &val.to_string());
+                    kademe_degisti |= win32_radio(
+                        ui,
+                        &mut self.bind_off_step_rows,
+                        val,
+                        &val.to_string(),
+                    )
+                    .changed();
                 }
             });
         });
+
+        if kademe_degisti {
+            props.raw.set_raw("KademeSira", self.bind_off_step_rows.to_string());
+        }
 
         ui.add_space(6.0);
 
@@ -4861,51 +4844,6 @@ fn handoff_focus_from_line_props(props_title: &str) {
 
 #[cfg(not(windows))]
 fn handoff_focus_from_line_props(_props_title: &str) {}
-
-/// Çoklu remayözlemeyi (`rows == 0`) bozmadan, yalnızca kademeli remayözlemede (`rows > 0`)
-/// seçilen `1 / 2 / 3` adımına göre basamak üretir.
-fn kademeli_remayozleme_hesapla(
-    target: &mut LineSegment,
-    header: &stoll_kalip_editoru::model::FormHeader,
-    secilen_adim: i32,
-) {
-    // Çoklu remayözlemede Boy yoktur (rows == 0). Ona asla dokunma!
-    if target.function != LineFunction::BindOff || target.rows <= 0 || target.stitches == 0 {
-        return;
-    }
-
-    let adim_y = secilen_adim.clamp(1, 3);
-    let bo = target.binding_off.get_or_insert_with(Default::default);
-    bo.raw.set_raw("KademeSira", adim_y.to_string());
-
-    let adim_sayisi = (target.rows / adim_y).max(1);
-    let adim_en = (target.stitches.abs() / adim_sayisi).max(1) * target.stitches.signum();
-
-    let (steps, _) = stoll_kalip_editoru::math::curves::generate_curve_steps_with_row_multiple(
-        &stoll_kalip_editoru::math::curves::CurveGenParams {
-            curve_form: stoll_kalip_editoru::model::CurveForm::Line,
-            total_dx: target.stitches,
-            total_dy: target.rows,
-            step_x: adim_en,
-            step_y: adim_y,
-            parity_mode: if adim_y == 2 {
-                stoll_kalip_editoru::math::curves::CourseParityMode::EvenCourses
-            } else {
-                stoll_kalip_editoru::math::curves::CourseParityMode::Any
-            },
-            step_drive: stoll_kalip_editoru::math::curves::CurveStepDrive::ByHeight,
-            ..Default::default()
-        },
-        adim_y,
-    );
-
-    stoll_kalip_editoru::math::curves::apply_curve_to_line(
-        target,
-        header,
-        stoll_kalip_editoru::model::CurveForm::Line,
-        steps,
-    );
-}
 
 #[cfg(test)]
 mod tests {
