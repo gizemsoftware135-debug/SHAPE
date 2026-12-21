@@ -4786,7 +4786,7 @@ changed = true;
 }
 }
 LineCol::Factor => {
-if let Ok(v) = trimmed.parse::() {
+if let Ok(v) = trimmed.parse::<i32>() {
 let clamped = v.max(1);
 if clamped != line.step_factor {
 line.step_factor = clamped;
@@ -4807,7 +4807,7 @@ changed = true;
 }
 }
 LineCol::WidthNarrow => {
-if let Ok(v) = trimmed.parse::() {
+if let Ok(v) = trimmed.parse::<i32>() {
 let val = v.max(0);
 let cur_str = format_line_cell(
 line,
@@ -4818,7 +4818,7 @@ x_sign,
 line.is_curve(),
 is_base_row,
 );
-if cur_str.parse::().ok() != Some(val) {
+if cur_str.parse::<i32>().ok() != Some(val) {
 let func_id = line.function.to_id();
 if func_id == 2 {
 let w = line.widening.get_or_insert_with(Default::default);
@@ -4846,7 +4846,7 @@ changed = true;
 }
 }
 LineCol::WidthFadeOut => {
-if let Ok(v) = trimmed.parse::() {
+if let Ok(v) = trimmed.parse::<i32>() {
 let val = v.max(0);
 let cur_str = format_line_cell(
 line,
@@ -4857,7 +4857,7 @@ x_sign,
 line.is_curve(),
 is_base_row,
 );
-if cur_str.parse::().ok() != Some(val) {
+if cur_str.parse::<i32>().ok() != Some(val) {
 let f = line.fade_out.get_or_insert_with(Default::default);
 let fa = f.for_all_structures;
 set_active_module_width(&mut f.modules, fa, val, false);
@@ -4872,7 +4872,7 @@ changed = true;
 }
 }
 LineCol::Group => {
-if let Ok(v) = trimmed.parse::() {
+if let Ok(v) = trimmed.parse::<i32>() {
 let val = v.clamp(0, 99);
 if val != line.group {
 line.group = val;
