@@ -5863,13 +5863,12 @@ fn show_side_menu(
     let open_id = egui::Id::new("yan_menu_acik");
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id).unwrap_or(true));
     let frame = Frame::NONE
-        .fill(card_bg())
-        .stroke(Stroke::new(1.0_f32, colors::BORDER_MID))
+        .fill(Color32::from_rgb(0x17, 0x22, 0x3A))
         .inner_margin(Margin::same(8));
 
     if !open {
         egui::SidePanel::right("yan_menu_kapali")
-            .exact_width(36.0)
+            .exact_width(34.0)
             .resizable(false)
             .frame(frame)
             .show(ctx, |ui| {
@@ -5885,12 +5884,14 @@ fn show_side_menu(
             });
     } else {
         egui::SidePanel::right("yan_menu_panel")
-            .exact_width(210.0)
+            .exact_width(178.0)
             .resizable(false)
             .frame(frame)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.visuals_mut().widgets.noninteractive.bg_stroke =
+                        Stroke::new(1.0_f32, Color32::from_rgb(0x34, 0x44, 0x66));
                     if ui
                         .button(">>")
                         .on_hover_text(tr_en("Yan menüyü kapat", "Close side menu"))
@@ -5902,11 +5903,11 @@ fn show_side_menu(
                     side_clock(ui);
                     ui.separator();
 
-                    let blue = Color32::from_rgb(0x25, 0x63, 0xEB);
-                    let green = Color32::from_rgb(0x16, 0x8A, 0x45);
-                    let orange = Color32::from_rgb(0xC2, 0x5E, 0x0C);
-                    let gray = Color32::from_rgb(0x47, 0x55, 0x69);
-                    let teal = Color32::from_rgb(0x0F, 0x76, 0x6E);
+                    let blue = Color32::from_rgb(0x38, 0x8B, 0xFD);
+                    let green = Color32::from_rgb(0x22, 0xB5, 0x73);
+                    let orange = Color32::from_rgb(0xF0, 0x8C, 0x2E);
+                    let gray = Color32::from_rgb(0x7F, 0x8E, 0xAB);
+                    let teal = Color32::from_rgb(0x14, 0x9C, 0x90);
                     let edit = !compare_active;
 
                     if side_button(ui, tr_en("Hesap Makinesi", "Calculator"), orange, true) {
@@ -5948,7 +5949,7 @@ fn show_side_menu(
                     ui.separator();
                     // Üst menüdeki "Dil / Language" seçiminin aynısı.
                     ui.scope(|ui| {
-                        ui.spacing_mut().interact_size.y = 35.0;
+                        ui.spacing_mut().interact_size.y = 24.0;
                         let widgets = &mut ui.visuals_mut().widgets;
                         for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.open] {
                             w.weak_bg_fill = teal;
@@ -5956,7 +5957,7 @@ fn show_side_menu(
                         ui.vertical_centered_justified(|ui| {
                             let title =
                                 egui::RichText::new(tr_en("Dil / Language", "Language / Dil"))
-                                    .font(bold_font(14.0))
+                                    .font(bold_font(11.5))
                                     .color(Color32::WHITE);
                             ui.menu_button(title, |ui| {
                                 ui.set_min_width(170.0);
@@ -6530,18 +6531,40 @@ fn m1_install_list(
     }
 }
 
-/// Yan menü için renkli, büyük buton.
-fn side_button(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> bool {
-    let button = egui::Button::new(
-        egui::RichText::new(label)
-            .font(bold_font(13.0))
-            .color(Color32::WHITE),
-    )
-    .fill(fill)
-    .corner_radius(ui_radius(8))
-    .min_size(vec2(ui.available_width(), 29.0));
-    ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
-        .inner
+/// Yan menü butonu: koyu zemin, solda renk şeridi; üzerine gelince renklenir.
+fn side_button(ui: &mut egui::Ui, label: &str, accent: Color32, enabled: bool) -> bool {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), sense);
+    let bg = if enabled && resp.hovered() {
+        accent
+    } else {
+        Color32::from_rgb(0x24, 0x32, 0x52)
+    };
+    let (text_col, bar_col) = if enabled {
+        (Color32::WHITE, accent)
+    } else {
+        let dim = Color32::from_rgb(0x6B, 0x78, 0x95);
+        (dim, dim)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, ui_radius(6), bg);
+    let bar = egui::Rect::from_min_size(
+        rect.min + vec2(4.0, 5.0),
+        vec2(3.0, rect.height() - 10.0),
+    );
+    painter.rect_filled(bar, ui_radius(2), bar_col);
+    painter.text(
+        egui::pos2(rect.left() + 13.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        bold_font(11.5),
+        text_col,
+    );
+    resp.clicked()
 }
 
 /// Analog kadran, dijital saat ve tarih (Türkiye saati, UTC+3).
@@ -6578,7 +6601,7 @@ fn side_clock(ui: &mut egui::Ui) {
     };
 
     ui.vertical_centered(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(160.0, 160.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(112.0, 112.0), egui::Sense::hover());
         let painter = ui.painter();
         let c = rect.center();
         let at = |turn: f32, len: f32| {
@@ -6586,40 +6609,40 @@ fn side_clock(ui: &mut egui::Ui) {
             egui::pos2(c.x + a.sin() * len, c.y - a.cos() * len)
         };
 
-        painter.circle_filled(c, 78.0, colors::WIN_BLUE);
-        painter.circle_filled(c, 72.0, Color32::WHITE);
+        painter.circle_filled(c, 55.0, Color32::from_rgb(0xF2, 0xC1, 0x4E));
+        painter.circle_filled(c, 52.0, Color32::from_rgb(0x22, 0x30, 0x4F));
         for n in 1..=12 {
             painter.text(
-                at(n as f32 / 12.0, 58.0),
+                at(n as f32 / 12.0, 42.0),
                 egui::Align2::CENTER_CENTER,
                 n.to_string(),
-                bold_font(11.0),
-                Color32::BLACK,
+                bold_font(9.0),
+                Color32::WHITE,
             );
         }
 
         let s_turn = second as f32 / 60.0;
         let m_turn = (minute as f32 + s_turn) / 60.0;
         let h_turn = ((hour % 12) as f32 + m_turn) / 12.0;
-        painter.line_segment([c, at(h_turn, 34.0)], Stroke::new(5.0_f32, Color32::BLACK));
-        painter.line_segment([c, at(m_turn, 49.0)], Stroke::new(3.0_f32, Color32::BLACK));
-        painter.line_segment([c, at(s_turn, 62.0)], Stroke::new(1.5_f32, Color32::RED));
-        painter.circle_filled(c, 4.0, Color32::RED);
+        painter.line_segment([c, at(h_turn, 24.0)], Stroke::new(3.5_f32, Color32::WHITE));
+        painter.line_segment([c, at(m_turn, 34.0)], Stroke::new(2.0_f32, Color32::WHITE));
+        painter.line_segment([c, at(s_turn, 45.0)], Stroke::new(1.0_f32, Color32::from_rgb(0xF2, 0xC1, 0x4E)));
+        painter.circle_filled(c, 3.0, Color32::from_rgb(0xF2, 0xC1, 0x4E));
 
         ui.label(
             egui::RichText::new(format!("{hour:02}:{minute:02}:{second:02}"))
-                .font(bold_font(30.0))
-                .color(colors::TEXT_BLACK),
+                .font(bold_font(20.0))
+                .color(Color32::WHITE),
         );
         ui.label(
             egui::RichText::new(day_name)
-                .font(bold_font(16.0))
-                .color(colors::WIN_BLUE),
+                .font(bold_font(11.5))
+                .color(Color32::from_rgb(0xF2, 0xC1, 0x4E)),
         );
         ui.label(
             egui::RichText::new(format!("{day:02}.{month:02}.{year}"))
-                .font(bold_font(16.0))
-                .color(colors::TEXT_SECONDARY),
+                .font(bold_font(11.5))
+                .color(Color32::from_rgb(0xA9, 0xB6, 0xD0)),
         );
     });
 }
