@@ -6291,13 +6291,13 @@ fn open_calculator() {
 }
 
 impl KalipEditorApp {
-    /// Açılışta pencerenin ortasında 5 saniye büyük "STOLL" yazısı gösterir.
+    /// Açılışta pencerenin ortasında 2 saniye büyük "STOLL" yazısı gösterir.
     fn show_splash(&mut self, ctx: &egui::Context) {
         // Otomatik ekran görüntüsü modunda açılış ekranı gösterilmez.
         if self.splash_done || self.capture.is_some() {
             return;
         }
-        let sure = Duration::from_secs(5);
+        let sure = Duration::from_secs(2);
         let gecen = self.splash_start.get_or_insert_with(Instant::now).elapsed();
         if gecen >= sure {
             self.splash_done = true;
