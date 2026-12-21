@@ -125,8 +125,14 @@ pub struct LinePropsDialogState {
     reglan_delayed: bool,
     /// Multi-stage narrowing mode (`çok kademeli`, `15677`) — switches Tab 1 to `Eksiltme M`.
     reglan_multistage: bool,
-    /// Reglan sekmesi `Genel` grubu: `[Jakar, Kırma, Çift katı]` (yalnız arayüz, henüz dosyaya kaydedilmez).
-    reglan_fabric: [bool; 3],
+    /// `çok kademeli` Genel grubu (yalnız arayüz, henüz dosyaya kaydedilmez).
+    /// Jakar kırma: 0=1'li, 1=2'li, 2=3'lü. Rapor en katı: 0=Otomatik, 1=Tek, 2=Çift, 3=3'ün katı.
+    dbl_jakar: usize,
+    dbl_repeat: usize,
+    dbl_even: bool,
+    dbl_shift: i32,
+    dbl_left: i32,
+    dbl_right: i32,
     /// Show all narrowing models across all structures (`Tüm modelleri göster`, `15681`).
     show_all_models: bool,
     /// K&W sleeve checkbox (`15675`) that disables `Genişlik` when checked.
@@ -176,7 +182,12 @@ impl Default for LinePropsDialogState {
             selected_struct: [0; 6],
             reglan_delayed: false,
             reglan_multistage: false,
-            reglan_fabric: [false; 3],
+            dbl_jakar: 0,
+            dbl_repeat: 0,
+            dbl_even: true,
+            dbl_shift: 0,
+            dbl_left: 0,
+            dbl_right: 0,
             show_all_models: false,
             kw_sleeve_no_width: false,
             bind_off_type_idx: 0,
@@ -289,7 +300,12 @@ impl LinePropsDialogState {
                             .get_raw("VerzoegertAusfuehren")
                             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "ja" | "true"))
                 });
-                self.reglan_fabric = [false; 3];
+                self.dbl_jakar = 0;
+                self.dbl_repeat = 0;
+                self.dbl_even = true;
+                self.dbl_shift = 0;
+                self.dbl_left = 0;
+                self.dbl_right = 0;
                 self.reglan_multistage = line.function == LineFunction::NarrowingMulti
                     || line.narrowing.as_ref().is_some_and(|n| {
                         n.modules.iter().any(|m| {
@@ -1310,7 +1326,13 @@ impl LinePropsDialogState {
         // GroupBox `Genel` (`222038.png`) with crisp vertical & horizontal dividers (`DLG-04`)
         let mut delayed_flag = self.reglan_delayed;
         let mut delayed_toggled = false;
-        let genel_top_h = 64.0;
+        let genel_top_h = if is_multi {
+            128.0
+        } else if is_kw_sleeve {
+            64.0
+        } else {
+            44.0
+        };
         let genel_bot_h = 24.0;
         win32_group_box_on(ui, tr_en("Genel", "General"), TAB_PANE_BG, |ui| {
             let group_top = ui.cursor().top();
@@ -1328,7 +1350,50 @@ impl LinePropsDialogState {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_min_size(vec2(left_w, genel_top_h));
-                            if !is_multi {
+                            if is_multi {
+                                let jakar = [
+                                    tr_en("Otomatik (1'li)", "Auto (1)"),
+                                    tr_en("2'li (adet/2)", "2 (count/2)"),
+                                    tr_en("3'lü (adet/3)", "3 (count/3)"),
+                                ];
+                                let rapor = [
+                                    tr_en("Otomatik", "Auto"),
+                                    tr_en("Tek katı", "Odd"),
+                                    tr_en("Çift katı", "Even"),
+                                    tr_en("3'ün katı", "Multiple of 3"),
+                                ];
+                                for (id, label, items, sel) in [
+                                    ("lp_dbl_jakar", tr_en("Jakar kırma:", "Jacquard break:"), &jakar[..], &mut self.dbl_jakar),
+                                    ("lp_dbl_repeat", tr_en("Rapor en katı:", "Repeat multiple:"), &rapor[..], &mut self.dbl_repeat),
+                                ] {
+                                    ui.horizontal(|ui| {
+                                        ui.label(label);
+                                        win32_combo_scope(ui, |ui| {
+                                            egui::ComboBox::from_id_salt(id)
+                                                .width(100.0)
+                                                .selected_text(items[*sel])
+                                                .show_ui(ui, |ui| {
+                                                    for (n, item) in items.iter().enumerate() {
+                                                        ui.selectable_value(sel, n, *item);
+                                                    }
+                                                })
+                                                .response
+                                        });
+                                    });
+                                }
+                                win32_checkbox(ui, &mut self.dbl_even, tr_en("Eşit şekilde yay", "Spread evenly"));
+                                ui.horizontal(|ui| {
+                                    ui.label(tr_en("Yerleşimi kaydır:", "Shift placement:"));
+                                    win32_int_edit(ui, "lp_dbl_shift", &mut self.dbl_shift, 36.0, 0..=999);
+                                    ui.label(tr_en("iğne", "needles"));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label(tr_en("Soldan:", "Left:"));
+                                    win32_int_edit(ui, "lp_dbl_margin_left", &mut self.dbl_left, 36.0, 0..=999);
+                                    ui.label(tr_en("Sağdan:", "Right:"));
+                                    win32_int_edit(ui, "lp_dbl_margin_right", &mut self.dbl_right, 36.0, 0..=999);
+                                });
+                            } else {
                                 ui.add_enabled_ui(false, |ui| {
                                     if win32_checkbox(
                                         ui,
@@ -1416,16 +1481,7 @@ impl LinePropsDialogState {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_min_size(vec2(right_w, genel_top_h));
-                            ui.horizontal_top(|ui| {
-                                win32_checkbox(ui, &mut is_multi, tr_en("çok kademeli", "multistage"));
-                                ui.add_space(12.0);
-                                ui.vertical(|ui| {
-                                    let [jakar, kirma, cift_kat] = &mut self.reglan_fabric;
-                                    win32_checkbox(ui, jakar, tr_en("Jakar", "Jacquard"));
-                                    win32_checkbox(ui, kirma, tr_en("Kırma", "Structure"));
-                                    win32_checkbox(ui, cift_kat, tr_en("Çift katı", "Double layer"));
-                                });
-                            });
+                            win32_checkbox(ui, &mut is_multi, tr_en("çok kademeli", "multistage"));
                         },
                     );
                     ui.add_space(3.0);
