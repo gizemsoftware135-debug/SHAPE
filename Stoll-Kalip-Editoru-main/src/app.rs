@@ -33,7 +33,7 @@ use stoll_kalip_editoru::m1_integration::{
 use stoll_kalip_editoru::updater::{
     compute_daily_telemetry_token, format_release_notes_summary, open_url_in_browser,
     send_daily_telemetry_ping, spawn_self_update, ReleaseInfo,
-    SelfUpdateState, UpdateStatus, CURRENT_VERSION, GITHUB_REPO_URL,
+    SelfUpdateState, UpdateStatus, CURRENT_VERSION,
 };
 
 /// Sol panelden Sol/Sağ çizgiler tablosuna sürüklenen elemanın indeksi.
@@ -4296,26 +4296,16 @@ impl KalipEditorApp {
         // 10. About & Updates dialog (`Hakkında & Güncellemeler`)
         if self.state.about_open {
             let mut open = self.state.about_open;
-            let mut trigger_check = false;
-            let status_snapshot = self
-                .update_status
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_else(|p| p.into_inner().clone());
             let icon_tex = load_app_icon_64(ctx);
-            let modal_size = if matches!(status_snapshot, UpdateStatus::UpdateAvailable(_)) {
-                vec2(520.0, 410.0)
-            } else {
-                vec2(490.0, 320.0)
-            };
+            let modal_size = vec2(490.0, 270.0);
 
             show_modal_backdrop(ctx, "about_modal_backdrop", false);
             show_studio_modal_window(
                 ctx,
                 egui::Id::new("about_modal"),
                 tr_en(
-                    "Stoll Kalıp Editörü — Hakkında & Güncellemeler",
-                    "Stoll Shape Editor — About & Updates",
+                    "Stoll Kalıp Editörü — Hakkında",
+                    "Stoll Shape Editor — About",
                 ),
                 &mut open,
                 modal_size,
@@ -4372,8 +4362,8 @@ impl KalipEditorApp {
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(tr_en(
-                                        "Bu yazılım DESENCİİSA tarafından geliştirilmiş olup, sektörün ücretsiz ve sınırsız kullanımına sunulmuştur. Aşağıdaki butonlardan yaşadığınız hataları, eksiklikleri veya gelişmesini istediğiniz özellikleri bildirebilir, yazılımı beğendiyseniz GitHub sayfasından yıldız vererek puanlayabilirsiniz.",
-                                        "This software was developed by DESENCİİSA and is provided free and unrestricted for industry use. You can report bugs, missing features, or suggestions using the buttons below, and if you like the software, please star it on GitHub.",
+                                        "Bu yazılım DESENCİİSA tarafından geliştirilmiş olup, sektörün ücretsiz ve sınırsız kullanımına sunulmuştur.",
+                                        "This software was developed by DESENCİİSA and is provided free and unrestricted for industry use.",
                                     ))
                                     .font(regular_font(11.0))
                                     .color(Color32::from_rgb(0x0C, 0x4A, 0x6E)),
@@ -4383,239 +4373,6 @@ impl KalipEditorApp {
                         });
 
                     ui.add_space(8.0);
-
-                    // Live GitHub Update Status card
-                    Frame::NONE
-                        .fill(card_bg())
-                        .corner_radius(ui_radius(6))
-                        .stroke(Stroke::new(1.0_f32, colors::BORDER_MID))
-                        .inner_margin(Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let (title_text, desc_text, status_col) = match &status_snapshot {
-                                UpdateStatus::Idle => (
-                                    tr_en("Güncelleme denetimi kapalı", "Update check disabled")
-                                        .to_string(),
-                                    String::new(),
-                                    colors::TEXT_SECONDARY,
-                                ),
-                                UpdateStatus::Checking => (
-                                    tr_en("Güncelleme Denetleniyor...", "Checking for Updates...")
-                                        .to_string(),
-                                    tr_en(
-                                        "GitHub üzerinden en güncel sürüm kontrol ediliyor...",
-                                        "Checking GitHub for the latest release...",
-                                    )
-                                    .to_string(),
-                                    colors::TEXT_SECONDARY,
-                                ),
-                                UpdateStatus::UpToDate => (
-                                    tr_en("Sürümünüz Güncel", "Up to Date").to_string(),
-                                    if is_en() {
-                                        format!("Great! You are running the latest version ({CURRENT_VERSION}).")
-                                    } else {
-                                        format!(
-                                            "Harika! En güncel sürümü kullanıyorsunuz ({CURRENT_VERSION})."
-                                        )
-                                    },
-                                    colors::STATUS_OK_GREEN,
-                                ),
-                                UpdateStatus::UpdateAvailable(info) => (
-                                    if is_en() {
-                                        format!("New Version Available: {}!", info.tag_name)
-                                    } else {
-                                        format!("Yeni Sürüm Mevcut: {}!", info.tag_name)
-                                    },
-                                    tr_en(
-                                        "Yeni bir güncelleme bulundu. İndir butonuna tıklayarak en son sürüme geçebilirsiniz.",
-                                        "A new update is available. Click Download to upgrade to the latest version.",
-                                    )
-                                    .to_string(),
-                                    Color32::from_rgb(0x02, 0x84, 0xC7),
-                                ),
-                                UpdateStatus::Unavailable(err) => (
-                                    tr_en("Güncelleme Durumu", "Update Status").to_string(),
-                                    if is_en() {
-                                        format!("Current version: {CURRENT_VERSION}. ({err})")
-                                    } else {
-                                        format!("Mevcut sürümünüz: {CURRENT_VERSION}. ({err})")
-                                    },
-                                    colors::TEXT_SECONDARY,
-                                ),
-                            };
-
-                                let su_snapshot = self
-                                    .self_update_state
-                                    .lock()
-                                    .map(|g| g.clone())
-                                    .unwrap_or_default();
-                                let mut trigger_self_update: Option<ReleaseInfo> = None;
-
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.set_max_width(245.0);
-                                        ui.label(
-                                            egui::RichText::new(title_text)
-                                                .font(bold_font(12.0))
-                                                .color(status_col),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(desc_text)
-                                                .font(regular_font(11.0))
-                                                .color(colors::TEXT_BLACK),
-                                        );
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if let UpdateStatus::UpdateAvailable(info) = &status_snapshot {
-                                                if win32_button(
-                                                    ui,
-                                                    tr_en("Tarayıcıdan", "Browser"),
-                                                    vec2(82.0, 24.0),
-                                                    !su_snapshot.is_busy(),
-                                                )
-                                                .clicked()
-                                                {
-                                                    open_url_in_browser(&info.download_url);
-                                                }
-                                            }
-                                            let can_check =
-                                                !matches!(status_snapshot, UpdateStatus::Checking)
-                                                    && !su_snapshot.is_busy();
-                                            if win32_button(
-                                                ui,
-                                                tr_en("Denetle", "Check"),
-                                                vec2(72.0, 24.0),
-                                                can_check,
-                                            )
-                                            .clicked()
-                                            {
-                                                trigger_check = true;
-                                            }
-                                        },
-                                    );
-                                });
-
-                                if let UpdateStatus::UpdateAvailable(info) = &status_snapshot {
-                                    ui.add_space(6.0);
-                                    ui.horizontal(|ui| {
-                                        let btn_lbl = if su_snapshot.is_busy() {
-                                            tr_en("Güncelleniyor...", "Updating...")
-                                        } else {
-                                            tr_en("Şimdi İndir ve Güncelle", "Download & Update Now")
-                                        };
-                                        let upd_btn = egui::Button::new(
-                                            egui::RichText::new(btn_lbl)
-                                                .font(bold_font(11.0))
-                                                .color(if su_snapshot.is_busy() {
-                                                    colors::TEXT_SECONDARY
-                                                } else {
-                                                    colors::TEXT_BLACK
-                                                }),
-                                        )
-                                        .fill(Color32::from_rgb(0xE1, 0xE1, 0xE1))
-                                        .stroke(Stroke::new(1.5_f32, colors::WIN_BLUE))
-                                        .corner_radius(CornerRadius::ZERO)
-                                        .min_size(vec2(172.0, 24.0));
-                                        if ui.add_enabled(!su_snapshot.is_busy(), upd_btn).clicked()
-                                        {
-                                            trigger_self_update = Some(info.clone());
-                                        }
-                                    });
-                                    show_self_update_status_ui(
-                                        ui,
-                                        &su_snapshot,
-                                        self.update_unsaved_warn,
-                                    );
-                                    if let Some(rel) = trigger_self_update {
-                                        self.start_self_update(ctx, rel);
-                                    }
-                                }
-
-                            if let UpdateStatus::UpdateAvailable(info) = &status_snapshot {
-                                let summary =
-                                    format_release_notes_summary(&info.body_notes, 10, 650);
-                                if !summary.is_empty() {
-                                    ui.add_space(6.0);
-                                    Frame::NONE
-                                        .fill(chrome_bg())
-                                        .corner_radius(ui_radius(4))
-                                        .stroke(Stroke::new(1.0_f32, colors::BORDER_LIGHT))
-                                        .inner_margin(Margin::symmetric(8, 6))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.label(
-                                                egui::RichText::new(tr_en(
-                                                    "Sürüm Notları:",
-                                                    "Release Notes:",
-                                                ))
-                                                .font(bold_font(10.5))
-                                                .color(colors::TEXT_SECONDARY),
-                                            );
-                                            egui::ScrollArea::vertical()
-                                                .max_height(76.0)
-                                                .show(ui, |ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(summary)
-                                                            .font(regular_font(10.5))
-                                                            .color(colors::TEXT_BLACK),
-                                                    );
-                                                });
-                                        });
-                                }
-
-                                ui.add_space(6.0);
-                                let is_ignored = self
-                                    .state
-                                    .user_settings
-                                    .ignored_update_version
-                                    .as_deref()
-                                    == Some(info.tag_name.as_str());
-                                ui.horizontal(|ui| {
-                                    if !is_ignored {
-                                        if win32_button(
-                                            ui,
-                                            tr_en("Bu sürümü gizle", "Hide this version"),
-                                            vec2(138.0, 22.0),
-                                            true,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.state.user_settings.ignored_update_version =
-                                                Some(info.tag_name.clone());
-                                            if self.capture.is_none() {
-                                                let _ = self.state.user_settings.save();
-                                            }
-                                        }
-                                    } else {
-                                        ui.label(
-                                            egui::RichText::new(tr_en(
-                                                "Araç çubuğu rozeti bu sürüm için gizlendi.",
-                                                "Toolbar badge is hidden for this version.",
-                                            ))
-                                            .font(regular_font(10.5))
-                                            .color(colors::TEXT_SECONDARY),
-                                        );
-                                        if win32_button(
-                                            ui,
-                                            tr_en("Rozeti Göster", "Show Badge"),
-                                            vec2(96.0, 22.0),
-                                            true,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.state.user_settings.ignored_update_version = None;
-                                            if self.capture.is_none() {
-                                                let _ = self.state.user_settings.save();
-                                            }
-                                        }
-                                    }
-                                });
-                            }
-                        });
-
-                    ui.add_space(6.0);
 
                     // Per-version anonymous telemetry opt-in/out checkbox
                     let mut telemetry_on =
@@ -4643,33 +4400,8 @@ impl KalipEditorApp {
 
                     ui.add_space(10.0);
 
-                    // Bottom bar: GitHub / Hata Bildir buttons + Tamam
+                    // Alt satır: Tamam
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        if win32_button(ui, "GitHub", vec2(74.0, 24.0), true)
-                            .on_hover_text(tr_en(
-                                "Açılan GitHub sayfasında sağ üstteki Star (★) butonuna tıklayarak destek olabilirsiniz",
-                                "Support the project by clicking the Star (★) button at the top right of the GitHub page",
-                            ))
-                            .clicked()
-                        {
-                            open_url_in_browser(GITHUB_REPO_URL);
-                        }
-                        if win32_button(
-                            ui,
-                            tr_en("Hata / Öneri Bildir", "Report Bug / Idea"),
-                            vec2(126.0, 24.0),
-                            true,
-                        )
-                        .on_hover_text(tr_en(
-                            "GitHub Issues sayfasında hata veya öneri paylaşın",
-                            "Report a bug or share a suggestion on GitHub Issues",
-                        ))
-                        .clicked()
-                        {
-                            open_url_in_browser(&format!("{GITHUB_REPO_URL}/issues"));
-                        }
-
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if win32_button(ui, tr_en("Tamam", "OK"), vec2(78.0, 24.0), true)
                                 .clicked()
@@ -4680,9 +4412,6 @@ impl KalipEditorApp {
                     });
                 },
             );
-            if trigger_check {
-                self.execute_actions(ctx, vec![AppAction::CheckForUpdates]);
-            }
             if !open {
                 self.state.about_open = false;
             }
