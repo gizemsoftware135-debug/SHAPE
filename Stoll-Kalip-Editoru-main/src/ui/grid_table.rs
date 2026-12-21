@@ -1256,14 +1256,20 @@ fn show_lines_grid_for_side(
                     }
 
                     // ── Data Rows ────────────────────────────────────────────────
-                    let mut pending_commit: Option<(usize, usize, LineCol, String, EditMove)> = None;
+                                      let mut pending_commit: Option<(usize, usize, LineCol, String, EditMove)> = None;
+                    let mut live_preview_edit: Option<(usize, LineCol, String)> = None;
                     let mut pending_start_edit: Option<(usize, usize, String)> = None;
                     let mut cancel_edit = false;
                     let mut flush_pending = false;
                     let edit_init_id = ui.id().with(("lines_grid_edit_focused_cell", side as u8));
+                    let live_snap_id = ui.id().with(("lines_grid_live_snap", side as u8));
                     if state.editing_cell.is_none() || state.editing_side != side {
-                        ui.ctx().data_mut(|d| d.remove::<(usize, u8, usize, usize)>(edit_init_id));
+                        ui.ctx().data_mut(|d| {
+                            d.remove::<(usize, u8, usize, usize)>(edit_init_id);
+                            d.remove::<FormDocument>(live_snap_id);
+                        });
                     }
+
 
                     let clip_rect = ui.clip_rect();
                     let rows_top = grid_rect.top() + header_h;
@@ -1506,7 +1512,7 @@ fn show_lines_grid_for_side(
                             if is_editing {
                                 if let Some((_, _, ref mut buf)) = state.editing_cell {
                                     let te_id = ui.id().with(("line_te", elem_idx, side as u8, r, vis_ci));
-                                    match show_grid_cell_text_edit(
+                                                                      match show_grid_cell_text_edit(
                                         ui,
                                         cell_r,
                                         te_id,
@@ -1523,8 +1529,12 @@ fn show_lines_grid_for_side(
                                         CellEditOutcome::Commit(mv) => {
                                             pending_commit = Some((r, vis_ci, col, buf.clone(), mv));
                                         }
+                                        CellEditOutcome::Changed => {
+                                            live_preview_edit = Some((r, col, buf.clone()));
+                                        }
                                         CellEditOutcome::Continue => {}
                                     }
+
                                 }
                             } else {
                                 // Render static text
@@ -1967,27 +1977,72 @@ fn show_lines_grid_for_side(
                         }
                     }
 
-                    if flush_pending {
-                        flush_active_grid_edit(doc, undo, state);
-                    }
-                    if cancel_edit {
-                        state.editing_cell = None;
-                        ui.ctx().data_mut(|d| d.remove::<(usize, u8, usize, usize)>(edit_init_id));
-                    } else if let Some((row_i, col_i, col, new_val, move_kind)) = pending_commit {
-                        commit_line_cell_edit(
+                                    if let Some((row_i, col, live_val)) = live_preview_edit {
+                        let has_snap = ui
+                            .ctx()
+                            .data(|d| d.get_temp::<FormDocument>(live_snap_id).is_some());
+                        if !has_snap {
+                            ui.ctx().data_mut(|d| d.insert_temp(live_snap_id, doc.clone()));
+                        }
+                        apply_line_cell_edit_inner(
                             doc,
-                            undo,
                             elem_idx,
                             side,
                             row_i,
                             col,
-                            &new_val,
+                            &live_val,
                             sign_mode,
                             unit_cm,
                             (state.directive_narrowing, state.directive_widening),
                         );
+                    }
+
+                    if flush_pending {
+                        flush_active_grid_edit(doc, undo, state);
+                    }
+                    if cancel_edit {
+                        if let Some(orig_doc) =
+                            ui.ctx().data_mut(|d| d.remove_temp::<FormDocument>(live_snap_id))
+                        {
+                            *doc = orig_doc;
+                        }
                         state.editing_cell = None;
                         ui.ctx().data_mut(|d| d.remove::<(usize, u8, usize, usize)>(edit_init_id));
+                    } else if let Some((row_i, col_i, col, new_val, move_kind)) = pending_commit {
+                        if let Some(orig_doc) =
+                            ui.ctx().data_mut(|d| d.remove_temp::<FormDocument>(live_snap_id))
+                        {
+                            apply_line_cell_edit_inner(
+                                doc,
+                                elem_idx,
+                                side,
+                                row_i,
+                                col,
+                                &new_val,
+                                sign_mode,
+                                unit_cm,
+                                (state.directive_narrowing, state.directive_widening),
+                            );
+                            if doc.header != orig_doc.header || doc.elements != orig_doc.elements {
+                                undo.push(tr_en("Hücre düzenleme", "Cell edit"), &orig_doc);
+                            }
+                        } else {
+                            commit_line_cell_edit(
+                                doc,
+                                undo,
+                                elem_idx,
+                                side,
+                                row_i,
+                                col,
+                                &new_val,
+                                sign_mode,
+                                unit_cm,
+                                (state.directive_narrowing, state.directive_widening),
+                            );
+                        }
+                        state.editing_cell = None;
+                        ui.ctx().data_mut(|d| d.remove::<(usize, u8, usize, usize)>(edit_init_id));
+
                         if pending_start_edit.is_none() {
                             let pending_scroll_id = ui.id().with(("lines_pending_scroll", side as u8));
                             match move_kind {
@@ -2652,7 +2707,7 @@ fn show_markers_grid_for_side(
                             } else if is_editing && editable {
                                 if let Some((_, _, ref mut buf)) = state.editing_cell {
                                     let te_id = ui.id().with(("marker_te", elem_idx, side as u8, r, ci));
-                                    match show_grid_cell_text_edit(
+                                                                      match show_grid_cell_text_edit(
                                         ui,
                                         cell_r,
                                         te_id,
@@ -2669,8 +2724,9 @@ fn show_markers_grid_for_side(
                                         CellEditOutcome::Commit(mv) => {
                                             pending_marker_commit = Some((r, ci, buf.clone(), mv));
                                         }
-                                        CellEditOutcome::Continue => {}
+                                        CellEditOutcome::Changed | CellEditOutcome::Continue => {}
                                     }
+
                                 }
                             } else {
                                 let (align, pos) = match ci {
@@ -3948,9 +4004,11 @@ enum EditNavAction {
 
 enum CellEditOutcome {
     Continue,
+    Changed,
     Cancel,
     Commit(EditMove),
 }
+
 
 /// Shared inline `TextEdit` renderer for Lines & Markers grids with select-all on edit entry
 /// and automatic leading-`"0"` replacement while `pristine` is true.
@@ -4023,6 +4081,7 @@ fn show_grid_cell_text_edit(
     let resp = output.response;
     let mut te_state = output.state;
 
+      let mut text_changed = false;
     if is_numeric {
         if apply_pristine_zero_guard(&prev_buf, buf, pristine) {
             let len = buf.chars().count();
@@ -4030,11 +4089,14 @@ fn show_grid_cell_text_edit(
                 egui::text::CCursorRange::one(egui::text::CCursor::new(len)),
             ));
             te_state.clone().store(ui.ctx(), resp.id);
+            text_changed = true;
         } else if *buf != prev_buf {
             *pristine = false;
+            text_changed = true;
         }
     } else if *buf != prev_buf {
         *pristine = false;
+        text_changed = true;
     }
 
     if !already_inited {
@@ -4054,7 +4116,12 @@ fn show_grid_cell_text_edit(
         return CellEditOutcome::Commit(EditMove::Stay);
     }
 
-    CellEditOutcome::Continue
+    if text_changed {
+        CellEditOutcome::Changed
+    } else {
+        CellEditOutcome::Continue
+    }
+
 }
 
 /// Intercept arrow keys, Enter, Tab/Shift+Tab, and Escape inside an active grid `TextEdit`
@@ -4465,19 +4532,45 @@ fn commit_line_cell_edit(
     unit_cm: bool,
     directive_steps: (i32, i32),
 ) {
+    let snapshot = doc.clone();
+    if apply_line_cell_edit_inner(
+        doc,
+        elem_idx,
+        side,
+        row_idx,
+        col,
+        raw_text,
+        sign_mode,
+        unit_cm,
+        directive_steps,
+    ) {
+        undo.push(tr_en("Hücre düzenleme", "Cell edit"), &snapshot);
+    }
+}
+
+fn apply_line_cell_edit_inner(
+    doc: &mut FormDocument,
+    elem_idx: usize,
+    side: LineSide,
+    row_idx: usize,
+    col: LineCol,
+    raw_text: &str,
+    sign_mode: SignMode,
+    unit_cm: bool,
+    directive_steps: (i32, i32),
+) -> bool {
     let hdr = doc.header.clone();
     let is_mm = hdr.input_format == InputFormat::Mm;
     let is_left = side == LineSide::Left;
 
     let is_base_row = match doc.elements.get(elem_idx) {
         Some(el) if row_idx < el.lines(side).len() => el.is_base_line_row(side, row_idx),
-        _ => return,
+        _ => return false,
     };
 
     let elem_type = doc.elements[elem_idx].element_type();
     let x_sign = knitting_x_sign_for_element(sign_mode, side, &doc.elements[elem_idx]);
 
-    let snapshot = doc.clone();
     let mirrored = doc.elements[elem_idx].mirrored;
     let endline_dists = snapshot_endline_distances(doc);
     let line_count = doc.elements[elem_idx].lines(side).len();
@@ -4490,10 +4583,10 @@ fn commit_line_cell_edit(
         .sum();
     let is_last_row = row_idx > 0 && row_idx + 1 == line_count;
     let Some(el) = doc.elements.get_mut(elem_idx) else {
-        return;
+        return false;
     };
     let Some(line) = el.lines_mut(side).get_mut(row_idx) else {
-        return;
+        return false;
     };
 
     let trimmed = raw_text.trim().replace(',', ".");
@@ -4674,151 +4767,150 @@ fn commit_line_cell_edit(
         LineCol::StepX => {
             if let Ok(v) = trimmed.parse::<i32>() {
                 let new_sx = v * x_sign;
-                if new_sx != line.step_x {
-                    line.step_x = new_sx;
-                    let is_closing = is_last_row
-                        && line.rows == 0
-                        && (line.default_widening == 1 || sum_x_others + line.stitches == 0);
-                    recalc_line_from_step_edit_for_element(
-                        line,
-                        &hdr,
-                        false,
-                        row_idx == 0,
-                        is_closing,
-                        is_left,
-                        elem_type,
-                    );
-                    changed = true;
-                }
-            }
-        }
-        LineCol::Factor => {
-            if let Ok(v) = trimmed.parse::<i32>() {
-                let clamped = v.max(1);
-                if clamped != line.step_factor {
-                    line.step_factor = clamped;
-                    let is_closing = is_last_row
-                        && line.rows == 0
-                        && (line.default_widening == 1 || sum_x_others + line.stitches == 0);
-                    recalc_line_from_step_edit_for_element(
-                        line,
-                        &hdr,
-                        true,
-                        row_idx == 0,
-                        is_closing,
-                        is_left,
-                        elem_type,
-                    );
-                    changed = true;
-                }
-            }
-        }
-        LineCol::WidthNarrow => {
-            if let Ok(v) = trimmed.parse::<i32>() {
-                let val = v.max(0);
-                let cur_str = format_line_cell(
-                    line,
-                    LineCol::WidthNarrow,
-                    is_mm,
-                    unit_cm,
-                    x_sign,
-                    line.is_curve(),
-                    is_base_row,
-                );
-                if cur_str.parse::<i32>().ok() != Some(val) {
-                    let func_id = line.function.to_id();
-                    if func_id == 2 {
-                        let w = line.widening.get_or_insert_with(Default::default);
-                        let fa = w.for_all_structures;
-                        set_active_module_width(&mut w.modules, fa, val, true);
-                        line.ensure_child_slot(KanteChildSlot::Widening);
-                        if let Some(ref mut cv) = line.curve {
-                            for st in &mut cv.steps {
-                                st.widening_width = val;
-                            }
-                        }
-                    } else {
-                        let n = line.narrowing.get_or_insert_with(Default::default);
-                        let fa = n.for_all_structures;
-                        set_active_module_width(&mut n.modules, fa, val, true);
-                        line.ensure_child_slot(KanteChildSlot::Narrowing);
-                        if let Some(ref mut cv) = line.curve {
-                            for st in &mut cv.steps {
-                                st.narrowing_width = val;
-                            }
-                        }
-                    }
-                    changed = true;
-                }
-            }
-        }
-        LineCol::WidthFadeOut => {
-            if let Ok(v) = trimmed.parse::<i32>() {
-                let val = v.max(0);
-                let cur_str = format_line_cell(
-                    line,
-                    LineCol::WidthFadeOut,
-                    is_mm,
-                    unit_cm,
-                    x_sign,
-                    line.is_curve(),
-                    is_base_row,
-                );
-                if cur_str.parse::<i32>().ok() != Some(val) {
-                    let f = line.fade_out.get_or_insert_with(Default::default);
-                    let fa = f.for_all_structures;
-                    set_active_module_width(&mut f.modules, fa, val, false);
-                    line.ensure_child_slot(KanteChildSlot::FadeOut);
-                    if let Some(ref mut cv) = line.curve {
-                        for st in &mut cv.steps {
-                            st.fade_out_width = val;
-                        }
-                    }
-                    changed = true;
-                }
-            }
-        }
-        LineCol::Group => {
-            if let Ok(v) = trimmed.parse::<i32>() {
-                let val = v.clamp(0, 99);
-                if val != line.group {
-                    line.group = val;
-                    changed = true;
-                }
-            }
-        }
-        LineCol::Comment => {
-            if line.comment != raw_text {
-                line.comment = raw_text.to_string();
-                changed = true;
-            }
-        }
-        _ => {}
-    }
-
-    if changed {
-        if matches!(col, LineCol::Rows | LineCol::Stitches) {
-            if let Some(el) = doc.elements.get_mut(elem_idx) {
-                if let Some(l) = el.lines_mut(side).get_mut(row_idx) {
-                    let pref = if l.function.to_id() == 2 {
-                        directive_steps.1
-                    } else {
-                        directive_steps.0
-                    };
-                    apply_default_stufung_with_step(l, pref);
-                }
-            }
-        }
-        undo.push(tr_en("Hücre düzenleme", "Cell edit"), &snapshot);
-        if mirrored && side == LineSide::Left {
-            sync_mirrored_right_lines(doc, elem_idx);
-        }
-        auto_sync_closing_lines(doc);
-        if matches!(col, LineCol::Rows | LineCol::StepY | LineCol::Factor) {
-            sync_all_endline_elements(doc, &endline_dists);
-        }
-        doc.dirty = true;
-    }
+if new_sx != line.step_x {
+line.step_x = new_sx;
+let is_closing = is_last_row
+&& line.rows == 0
+&& (line.default_widening == 1 || sum_x_others + line.stitches == 0);
+recalc_line_from_step_edit_for_element(
+line,
+&hdr,
+false,
+row_idx == 0,
+is_closing,
+is_left,
+elem_type,
+);
+changed = true;
+}
+}
+}
+LineCol::Factor => {
+if let Ok(v) = trimmed.parse::() {
+let clamped = v.max(1);
+if clamped != line.step_factor {
+line.step_factor = clamped;
+let is_closing = is_last_row
+&& line.rows == 0
+&& (line.default_widening == 1 || sum_x_others + line.stitches == 0);
+recalc_line_from_step_edit_for_element(
+line,
+&hdr,
+true,
+row_idx == 0,
+is_closing,
+is_left,
+elem_type,
+);
+changed = true;
+}
+}
+}
+LineCol::WidthNarrow => {
+if let Ok(v) = trimmed.parse::() {
+let val = v.max(0);
+let cur_str = format_line_cell(
+line,
+LineCol::WidthNarrow,
+is_mm,
+unit_cm,
+x_sign,
+line.is_curve(),
+is_base_row,
+);
+if cur_str.parse::().ok() != Some(val) {
+let func_id = line.function.to_id();
+if func_id == 2 {
+let w = line.widening.get_or_insert_with(Default::default);
+let fa = w.for_all_structures;
+set_active_module_width(&mut w.modules, fa, val, true);
+line.ensure_child_slot(KanteChildSlot::Widening);
+if let Some(ref mut cv) = line.curve {
+for st in &mut cv.steps {
+st.widening_width = val;
+}
+}
+} else {
+let n = line.narrowing.get_or_insert_with(Default::default);
+let fa = n.for_all_structures;
+set_active_module_width(&mut n.modules, fa, val, true);
+line.ensure_child_slot(KanteChildSlot::Narrowing);
+if let Some(ref mut cv) = line.curve {
+for st in &mut cv.steps {
+st.narrowing_width = val;
+}
+}
+}
+changed = true;
+}
+}
+}
+LineCol::WidthFadeOut => {
+if let Ok(v) = trimmed.parse::() {
+let val = v.max(0);
+let cur_str = format_line_cell(
+line,
+LineCol::WidthFadeOut,
+is_mm,
+unit_cm,
+x_sign,
+line.is_curve(),
+is_base_row,
+);
+if cur_str.parse::().ok() != Some(val) {
+let f = line.fade_out.get_or_insert_with(Default::default);
+let fa = f.for_all_structures;
+set_active_module_width(&mut f.modules, fa, val, false);
+line.ensure_child_slot(KanteChildSlot::FadeOut);
+if let Some(ref mut cv) = line.curve {
+for st in &mut cv.steps {
+st.fade_out_width = val;
+}
+}
+changed = true;
+}
+}
+}
+LineCol::Group => {
+if let Ok(v) = trimmed.parse::() {
+let val = v.clamp(0, 99);
+if val != line.group {
+line.group = val;
+changed = true;
+}
+}
+}
+LineCol::Comment => {
+if line.comment != raw_text {
+line.comment = raw_text.to_string();
+changed = true;
+}
+}
+_ => {}
+}
+if changed {
+if matches!(col, LineCol::Rows | LineCol::Stitches) {
+if let Some(el) = doc.elements.get_mut(elem_idx) {
+if let Some(l) = el.lines_mut(side).get_mut(row_idx) {
+let pref = if l.function.to_id() == 2 {
+directive_steps.1
+} else {
+directive_steps.0
+};
+apply_default_stufung_with_step(l, pref);
+}
+}
+}
+if mirrored && side == LineSide::Left {
+sync_mirrored_right_lines(doc, elem_idx);
+}
+auto_sync_closing_lines(doc);
+if matches!(col, LineCol::Rows | LineCol::StepY | LineCol::Factor) {
+sync_all_endline_elements(doc, &endline_dists);
+}
+doc.dirty = true;
+}
+changed
 }
 
 fn active_module_width(
