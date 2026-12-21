@@ -6362,9 +6362,10 @@ fn kayan_yazi(ui: &mut egui::Ui) {
         bold_font(13.0),
         Color32::from_rgb(0xF2, 0xC1, 0x4E),
     );
-    // Saniyede 30 piksel; yazı soldan çıkınca sağdan tekrar girer.
-    let yol = f64::from(rect.width() + galley.size().x);
-    let x = rect.right() - (ui.input(|i| i.time) * 30.0 % yol) as f32;
+    // Saniyede 30 piksel; sol kenara değince sağa, sağ kenara değince sola döner.
+    let bos = f64::from((rect.width() - galley.size().x).max(1.0));
+    let t = ui.input(|i| i.time) * 30.0 % (2.0 * bos);
+    let x = rect.left() + (if t < bos { t } else { 2.0 * bos - t }) as f32;
     let y = rect.center().y - galley.size().y * 0.5;
     painter.galley(egui::pos2(x, y), galley, Color32::WHITE);
     ui.ctx().request_repaint_after(Duration::from_millis(33));
