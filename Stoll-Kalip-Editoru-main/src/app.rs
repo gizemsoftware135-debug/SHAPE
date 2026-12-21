@@ -5707,7 +5707,13 @@ fn show_side_menu(
                     });
 
                     ui.separator();
-                    side_m1_default_editor(ui, state, teal, gray);
+                    // Varsayılan Yap: yeşil, Kaldır (Orijinal): kırmızı.
+                    side_m1_default_editor(
+                        ui,
+                        state,
+                        Color32::from_rgb(0x16, 0x8A, 0x45),
+                        Color32::from_rgb(0xC6, 0x28, 0x28),
+                    );
 
                     // En alttaki "Ölçü" butonu: ilmek/may hesap formunu açar.
                     if side_button(ui, tr_en("Ölçü", "Measure"), blue, true) {
@@ -6304,10 +6310,10 @@ fn m1_install_list(
         let can_restore = inst.backup_exe.is_file();
         let mut result = None;
         ui.columns(2, |cols| {
-            if side_button(&mut cols[0], install_label, install_fill, can_install) {
+            if m1_butonu(&mut cols[0], install_label, install_fill, can_install) {
                 result = Some(install_our_editor_to_m1(&inst.bin_dir));
             }
-            if side_button(
+            if m1_butonu(
                 &mut cols[1],
                 tr_en("Kaldır (Orijinal)", "Remove (Original)"),
                 restore_fill,
@@ -6326,6 +6332,20 @@ fn m1_install_list(
         }
         ui.separator();
     }
+}
+
+/// M1plus penceresi için tamamı renkli (dolu) buton.
+fn m1_butonu(ui: &mut egui::Ui, label: &str, fill: Color32, enabled: bool) -> bool {
+    let button = egui::Button::new(
+        egui::RichText::new(label)
+            .font(bold_font(12.5))
+            .color(Color32::WHITE),
+    )
+    .fill(fill)
+    .corner_radius(ui_radius(8))
+    .min_size(vec2(ui.available_width(), 30.0));
+    ui.vertical_centered_justified(|ui| ui.add_enabled(enabled, button).clicked())
+        .inner
 }
 
 /// Yan menü butonu: koyu zemin, solda renk şeridi; üzerine gelince renklenir.
