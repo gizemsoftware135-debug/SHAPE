@@ -5987,11 +5987,11 @@ fn show_side_menu(
                     }
 
                     // İki ayrı pencere (EXE kopyası) arasında eleman taşıma.
-                    if side_button(ui, tr_en("Elemanı Gönder", "Send Element"), teal, true) {
+                    if side_button(ui, tr_en("Elemanı Seç Kopyala", "Send Element"), teal, true) {
                         ui.ctx()
                             .data_mut(|d| d.insert_temp(egui::Id::new("eleman_gonder_istek"), true));
                     }
-                    if side_button(ui, tr_en("Elemanı Al", "Receive Element"), gray, true) {
+                    if side_button(ui, tr_en("Kopyalanan Elemanı Al", "Receive Element"), gray, true) {
                         ui.ctx()
                             .data_mut(|d| d.insert_temp(egui::Id::new("eleman_al_istek"), true));
                     }
@@ -6019,6 +6019,9 @@ fn show_side_menu(
                             d.insert_temp(egui::Id::new("paste_fill_lines_req"), true)
                         });
                     }
+
+                    ui.separator();
+                    kayan_yazi(ui);
                 });
             });
     }
@@ -6295,6 +6298,78 @@ fn olcu_1cm_yogunluk(values: &OlcuValues) -> (Option<f64>, Option<f64>) {
     (per_cm(&values[0], &values[1]), per_cm(&values[2], &values[3]))
 }
 
+/// Hap biçimli, gölgeli ve ok simgeli "1 CM Yoğunluğa Yazdır" butonu.
+fn yogunluk_butonu(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(270.0, 42.0), sense);
+    let body = rect.shrink2(vec2(2.0, 3.0));
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let fill = if !enabled {
+        Color32::from_rgb(0xA8, 0xB3, 0xC2)
+    } else if resp.hovered() {
+        Color32::from_rgb(0x14, 0x9C, 0x90)
+    } else {
+        Color32::from_rgb(0x0F, 0x76, 0x6E)
+    };
+    let round = CornerRadius::same(18);
+    let painter = ui.painter();
+    if !pressed {
+        painter.rect_filled(
+            body.translate(vec2(0.0, 3.0)),
+            round,
+            Color32::from_black_alpha(45),
+        );
+    }
+    let body = if pressed {
+        body.translate(vec2(0.0, 2.0))
+    } else {
+        body
+    };
+    painter.rect_filled(body, round, fill);
+    painter.rect_stroke(
+        body,
+        round,
+        Stroke::new(1.5_f32, Color32::from_rgb(0xF2, 0xC1, 0x4E)),
+        egui::StrokeKind::Inside,
+    );
+    // Soldaki yuvarlak içinde ok simgesi
+    let c = egui::pos2(body.left() + 19.0, body.center().y);
+    painter.circle_filled(c, 12.0, Color32::WHITE);
+    let ok = Stroke::new(2.5_f32, fill);
+    painter.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], ok);
+    painter.line_segment([c + vec2(1.0, -5.0), c + vec2(6.0, 0.0)], ok);
+    painter.line_segment([c + vec2(1.0, 5.0), c + vec2(6.0, 0.0)], ok);
+    painter.text(
+        body.center() + vec2(14.0, 0.0),
+        egui::Align2::CENTER_CENTER,
+        tr_en("1 CM Yoğunluğa Yazdır", "Write to 1 CM Density"),
+        bold_font(14.0),
+        Color32::WHITE,
+    );
+    resp
+}
+
+/// Yan menünün altında sağdan sola yavaşça kayan "GİZEM YAZILIM" yazısı.
+fn kayan_yazi(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let galley = painter.layout_no_wrap(
+        "GİZEM YAZILIM".to_owned(),
+        bold_font(13.0),
+        Color32::from_rgb(0xF2, 0xC1, 0x4E),
+    );
+    // Saniyede 30 piksel; yazı soldan çıkınca sağdan tekrar girer.
+    let yol = f64::from(rect.width() + galley.size().x);
+    let x = rect.right() - (ui.input(|i| i.time) * 30.0 % yol) as f32;
+    let y = rect.center().y - galley.size().y * 0.5;
+    painter.galley(egui::pos2(x, y), galley, Color32::WHITE);
+    ui.ctx().request_repaint_after(Duration::from_millis(33));
+}
+
 /// "Ölçü" formu: KALIP EN/BOY oranları ve parça ölçüleri otomatik hesaplanır.
 fn show_olcu_window(ctx: &egui::Context, actions: &mut Vec<AppAction>, density_base_mm: f64) {
     let open_id = egui::Id::new("olcu_formu_acik");
@@ -6371,16 +6446,8 @@ fmt2(boy_1cm),
 );
 let can_write = en_1cm.is_some() || boy_1cm.is_some();
 if ui
-.add_enabled(
-can_write,
-egui::Button::new(
-egui::RichText::new(tr_en(
-"1 CM Yoğunluğa Yazdır",
-"Write to 1 CM Density",
-))
-.font(bold_font(14.0)),
-),
-)
+.vertical_centered(|ui| yogunluk_butonu(ui, can_write))
+.inner
 .on_hover_text(tr_en(
 "EN ve BOY PANEL'deki 1 CM may sayısını ana ekrandaki 1 cm yoğunluk En / Boy alanlarına yazar (ör. 3.00).",
 "Writes the 1 CM stitch counts to the main screen 1 cm density Width / Height fields (e.g. 3.00).",
