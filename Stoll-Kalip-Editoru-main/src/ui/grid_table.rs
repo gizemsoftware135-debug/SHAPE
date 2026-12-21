@@ -458,7 +458,7 @@ fn show_size_summary(ctx: &egui::Context, doc: &FormDocument, state: &UiState) {
         .show(ctx, |ui| {
             Frame::NONE
                 .fill(Color32::WHITE)
-                .stroke(Stroke::new(1.0_f32, colors::BORDER_MID))
+                .stroke(Stroke::new(2.5_f32, colors::WIN_BLUE))
                 .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
