@@ -32,7 +32,7 @@ use stoll_kalip_editoru::m1_integration::{
 };
 use stoll_kalip_editoru::updater::{
     compute_daily_telemetry_token, format_release_notes_summary, open_url_in_browser,
-    send_daily_telemetry_ping, spawn_self_update, spawn_update_check, ReleaseInfo,
+    send_daily_telemetry_ping, spawn_self_update, ReleaseInfo,
     SelfUpdateState, UpdateStatus, CURRENT_VERSION, GITHUB_REPO_URL,
 };
 
@@ -389,10 +389,7 @@ impl KalipEditorApp {
         }
 
         let update_status = Arc::new(Mutex::new(UpdateStatus::Idle));
-        let ctx_upd = cc.egui_ctx.clone();
-        spawn_update_check(Arc::clone(&update_status), move || {
-            ctx_upd.request_repaint();
-        });
+        // Açılışta güncelleme denetimi kapatıldı.
 
         let telemetry_done_day = Arc::new(Mutex::new(None));
         let capture = CaptureSequence::from_env();
@@ -3146,10 +3143,7 @@ impl KalipEditorApp {
                     self.state.about_open = true;
                 }
                 AppAction::CheckForUpdates => {
-                    let ctx_upd = ctx.clone();
-                    spawn_update_check(Arc::clone(&self.update_status), move || {
-                        ctx_upd.request_repaint();
-                    });
+                    // Güncelleme denetimi kapatıldı.
                 }
                 AppAction::SetCurrentDensityAsDefault => {
                     let factor = (self.doc.header.density_base_mm / 10.0).max(0.1);
@@ -4399,7 +4393,13 @@ impl KalipEditorApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let (title_text, desc_text, status_col) = match &status_snapshot {
-                                UpdateStatus::Idle | UpdateStatus::Checking => (
+                                UpdateStatus::Idle => (
+                                    tr_en("Güncelleme denetimi kapalı", "Update check disabled")
+                                        .to_string(),
+                                    String::new(),
+                                    colors::TEXT_SECONDARY,
+                                ),
+                                UpdateStatus::Checking => (
                                     tr_en("Güncelleme Denetleniyor...", "Checking for Updates...")
                                         .to_string(),
                                     tr_en(
