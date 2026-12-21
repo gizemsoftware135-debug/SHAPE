@@ -249,10 +249,6 @@ pub struct KalipEditorApp {
     telemetry_done_day: Arc<Mutex<Option<String>>>,
     m1_prompt_targets: Vec<M1Installation>,
     cached_geom: Option<(FormHeader, Vec<ShapeElement>, Arc<DocumentGeometry>)>,
-    /// Orijinal kopyası `orijinaller` klasörüne alınmış kalıp yolları (her dosya için bir kez yedeklenir).
-    yedeklenen: std::collections::HashSet<PathBuf>,
-    /// Orijinal Kopyalar'a eklenmesi için kullanıcı onayı bekleyen kalıp yolları.
-    orijinal_onay_bekleyen: Vec<PathBuf>,
     /// "Orijinal Kopyalar" penceresinde seçili kopyanın ön izleme belgesi (asıl belgeden bağımsız).
     orijinal_onizleme: Option<(PathBuf, FormDocument, Arc<DocumentGeometry>)>,
     /// Ön izleme, editörle aynı çizim kodunu (CadCanvasState) kullanır; kendi durumu vardır.
@@ -476,8 +472,6 @@ impl KalipEditorApp {
             telemetry_done_day,
             m1_prompt_targets,
             cached_geom: None,
-            yedeklenen: std::collections::HashSet::new(),
-            orijinal_onay_bekleyen: Vec::new(),
             orijinal_onizleme: None,
             orijinal_canvas: CadCanvasState::default(),
             orijinal_state: UiState::default(),
@@ -829,200 +823,20 @@ impl KalipEditorApp {
         }
     }
 
-    /// Her karede çağrılır: açılan kalıp dosyalarının birebir kopyasını "orijinaller" klasörüne
-    /// dosya başına bir kez alır. Belge verisine dokunmaz.
-    fn capture_original_docs(&mut self) {
-        let mut paths: Vec<PathBuf> = Vec::new();
-        if let Some(p) = self.doc.file_path.clone() {
-            paths.push(p);
-        }
-        for (i, slot) in self.open_docs.iter().enumerate() {
-            if i == self.active_doc_idx {
-                continue;
-            }
-            if let Some(p) = slot.doc.file_path.clone() {
-                paths.push(p);
-            }
-        }
-        // Kapatılan (artık açık olmayan) kalıpları "sorulmuş" listesinden çıkar:
-        // aynı kalıp yeniden açılınca (hangi yoldan açılırsa açılsın) tekrar sorulur.
-        self.yedeklenen.retain(|y| paths.contains(y));
-        // Onay bekleyen ama kapatılmış kalıpları da düşür
-        self.orijinal_onay_bekleyen.retain(|y| paths.contains(y));
-        let orij_dir = orijinal_kopya_dir();
-        for p in paths {
-            if let Some(ref d) = orij_dir {
-                if p.starts_with(d) {
-                    continue;
+    /// Sağ paneldeki butonla çağrılır: açık olan kalıbın diskteki halini
+    /// "Orijinal Kopyalar" listesine ekler. Soru sormaz, eski kopyaları silmez.
+    fn orijinale_ekle(&mut self) {
+        let (mesaj, hata) = match self.doc.file_path.as_deref() {
+            None => (tr_en("Önce kalıbı açın veya kaydedin.", "Open or save the pattern first."), true),
+            Some(p) => {
+                if backup_original_file(p).is_some() {
+                    (tr_en("Orijinal Kopyalar listesine eklendi.", "Added to Original Copies."), false)
+                } else {
+                    (tr_en("Kopya eklenemedi.", "Could not add the copy."), true)
                 }
             }
-            if self.yedeklenen.insert(p.clone()) {
-                // Otomatik yedekleme yok: kullanıcıya sorulur (bkz. show_orijinal_onay).
-                if p.is_file() {
-                    self.orijinal_onay_bekleyen.push(p);
-                }
-            }
-        }
-    }
-
-    /// Açılan kalıbı "Orijinal Kopyalar" listesine eklemek için onay penceresi.
-    fn show_orijinal_onay(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.orijinal_onay_bekleyen.first().cloned() else {
-            return;
         };
-        let ad = p
-            .file_name()
-            .and_then(|x| x.to_str())
-            .unwrap_or("")
-            .to_string();
-        let ayni_var = !orijinal_ayni_adli(&p).is_empty();
-        let mut karar: Option<bool> = None;
-        let mavi = Color32::from_rgb(0x1E, 0x6F, 0xD9);
-        let yesil = Color32::from_rgb(0x1B, 0x9E, 0x4B);
-        let kirmizi = Color32::from_rgb(0xD9, 0x3A, 0x2F);
-        let turuncu = Color32::from_rgb(0xE6, 0x7E, 0x00);
-
-        // Arka planı karart ve tıklamaları engelle (pencere net görünsün)
-        let ekran = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("orijinal_onay_backdrop"))
-            .order(egui::Order::Middle)
-            .fixed_pos(ekran.min)
-            .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(ekran.size(), egui::Sense::click_and_drag());
-                ui.painter()
-                    .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
-            });
-
-                  let baslik_lacivert = Color32::from_rgb(0x1E, 0x3A, 0x8A);
-        let zemin_acik_mavi = Color32::from_rgb(0xE8, 0xF1, 0xFC);
-        egui::Window::new(
-            egui::RichText::new(tr_en("  Orijinal Kopyalar  ", "  Original Copies  "))
-                .size(13.5)
-                .strong()
-                .color(Color32::WHITE)
-                .background_color(baslik_lacivert),
-        )
-        .order(egui::Order::Foreground)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-               .frame(
-            Frame::new()
-                .fill(zemin_acik_mavi)
-                .stroke(Stroke::new(2.0_f32, baslik_lacivert))
-                .corner_radius(CornerRadius::same(10))
-                .shadow(crate::ui::modal_shadow())
-                .inner_margin(Margin::same(16)),
-        )
-
-
-        .show(ctx, |ui| {
-            ui.set_min_width(380.0);
-            ui.vertical_centered(|ui| {
-                // Görsel rozet: mavi daire içinde kazak/kalıp ikonu
-                let (icon_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::hover());
-                let p = ui.painter();
-                let c = icon_rect.center();
-                p.circle_filled(c, 21.0, Color32::from_rgb(0xDB, 0xEA, 0xFE));
-                p.circle_stroke(c, 21.0, Stroke::new(1.5_f32, mavi));
-                let b = 22.0_f32;
-                let tl = egui::pos2(c.x - b * 0.5, c.y - b * 0.45);
-                let pts: Vec<egui::Pos2> = [
-                    (0.05, 0.95), (0.05, 0.42), (0.20, 0.28), (0.20, 0.08),
-                    (0.36, 0.02), (0.50, 0.16), (0.64, 0.02), (0.80, 0.08),
-                    (0.80, 0.28), (0.95, 0.42), (0.95, 0.95),
-                ]
-                .iter()
-                .map(|&(x, y)| tl + vec2(x * b, y * b))
-                .collect();
-                p.add(egui::Shape::closed_line(pts, Stroke::new(2.0_f32, mavi)));
-
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(if ayni_var {
-                        tr_en(
-                            "Aynı isimde kopya var. Üzerine yazılsın mı?",
-                            "A copy with the same name exists. Overwrite it?",
-                        )
-                    } else {
-                        tr_en(
-                            "Açılan kalıp Orijinal Kopyalar listesine eklensin mi?",
-                            "Add the opened pattern to the Original Copies list?",
-                        )
-                    })
-                    .size(14.0)
-                    .strong()
-                    .color(Color32::from_rgb(0x1E, 0x29, 0x3B)),
-                );
-                ui.add_space(8.0);
-
-                // Dosya adı etiketi (açık turuncu kutu içinde kompakt görünüm)
-                Frame::new()
-                    .fill(Color32::from_rgb(0xFF, 0xF7, 0xED))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0xFD, 0xBA, 0x74)))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(12, 5))
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new(&ad).size(15.5).strong().color(turuncu));
-                    });
-
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    let btn_w = 165.0_f32;
-                    let btn_h = 34.0_f32;
-                    let toplam = 2.0 * btn_w + 12.0;
-                    ui.add_space(((ui.available_width() - toplam) / 2.0).max(0.0));
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(if ayni_var {
-                                    tr_en("Evet, Üzerine Yaz", "Yes, Overwrite")
-                                } else {
-                                    tr_en("Evet, Ekle", "Yes, Add")
-                                })
-                                .size(13.5)
-                                .strong()
-                                .color(Color32::WHITE),
-                            )
-                            .fill(yesil)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(vec2(btn_w, btn_h)),
-                        )
-                        .clicked()
-                    {
-                        karar = Some(true);
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(tr_en("Hayır", "No"))
-                                    .size(13.5)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(kirmizi)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(vec2(btn_w, btn_h)),
-                        )
-                        .clicked()
-                    {
-                        karar = Some(false);
-                    }
-                });
-            });
-        });
-
-        if let Some(evet) = karar {
-            self.orijinal_onay_bekleyen.remove(0);
-            if evet {
-                // Aynı adlı kopya varsa önce silinir (üzerine yazma), yoksa yeni eklenir
-                for eski in orijinal_ayni_adli(&p) {
-                    let _ = std::fs::remove_file(eski);
-                }
-                let _ = backup_original_file(&p);
-            }
-        }
+        self.state.set_status(mesaj.to_string(), hata);
     }
 
     /// Exit Compare Mode and activate the currently selected Base pattern in the editor.
@@ -1206,14 +1020,11 @@ impl KalipEditorApp {
 
     fn open_file_from_path(&mut self, path: PathBuf) {
         if let Some(existing_idx) = self.find_open_doc_by_path(&path) {
-            // Her açışta sorulsun: zaten açık kalıp yeniden açılsa da onay penceresi çıkar
-            self.yedeklenen.remove(&path);
             self.switch_to_doc(existing_idx);
             return;
         }
         match load_file(&path) {
             Ok(loaded) => {
-                self.yedeklenen.remove(&path);
                 if self.is_active_doc_blank_clean() {
                     self.catalog
                         .reload_for_cut_type(ShapeCutType::from_id(loaded.header.cut_type));
@@ -5731,6 +5542,13 @@ fn show_side_menu(
                             .data_mut(|d| d.insert_temp(egui::Id::new("eleman_al_istek"), true));
                     }
 
+                    // Açık kalıbı istendiği zaman orijinal kopyalara ekler.
+                    let yesil = Color32::from_rgb(0x16, 0x8A, 0x45);
+                    if side_button(ui, tr_en("Orijinale Ekle", "Add to Originals"), yesil, true) {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(egui::Id::new("orijinale_ekle_istek"), true));
+                    }
+
                     // Kayıtlı orijinal kopyaların listesi (yeni pencere).
                     if side_button(ui, tr_en("Orijinal Kopyalar", "Original Copies"), gray, true) {
                         ui.ctx().data_mut(|d| {
@@ -6693,8 +6511,10 @@ impl eframe::App for KalipEditorApp {
             actions.push(AppAction::OpenPath(p));
         }
 
-        self.capture_original_docs();
-        self.show_orijinal_onay(ctx);
+        let ekle_id = egui::Id::new("orijinale_ekle_istek");
+        if ctx.data_mut(|d| d.remove_temp::<bool>(ekle_id)).is_some() {
+            self.orijinale_ekle();
+        }
 
         // Global shortcuts (in Compare mode allow Ctrl+Shift+S; Ctrl+Tab is already consumed above)
         if !self.compare.active {
@@ -7362,30 +7182,6 @@ fn backup_original_file(src: &std::path::Path) -> Option<PathBuf> {
     Some(out)
 }
 
-/// `orijinaller` klasöründe aynı kalıp adıyla (`AD__tarih.uzantı`) kayıtlı kopyalar.
-fn orijinal_ayni_adli(src: &std::path::Path) -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    let Some(dir) = orijinal_kopya_dir() else {
-        return v;
-    };
-    let Some(stem) = src.file_stem().and_then(|s| s.to_str()) else {
-        return v;
-    };
-    let prefix = format!("{stem}__");
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if let Some(rest) = n.strip_prefix(&prefix) {
-                // geri kalan tarih damgasıyla (YYYY-...) başlamalı
-                if rest.get(..4).map_or(false, |h| h.chars().all(|c| c.is_ascii_digit())) {
-                    v.push(e.path());
-                }
-            }
-        }
-    }
-    v
-}
-
 fn list_originals() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     if let Some(dir) = orijinal_kopya_dir() {
@@ -7488,8 +7284,8 @@ fn show_orijinal_listesi(ctx: &egui::Context, onizlenen: Option<&std::path::Path
             ui.separator();
             if list.is_empty() {
                 ui.label(tr_en(
-                    "Henüz kayıtlı orijinal kopya yok. Bir kalıp açınca otomatik kaydedilir.",
-                    "No saved copies yet. A copy is saved automatically when a shape is opened.",
+                    "Henüz kayıtlı orijinal kopya yok. Sağ paneldeki \"Orijinale Ekle\" butonunu kullanın.",
+                    "No saved copies yet. Use the \"Add to Originals\" button on the right panel.",
                 ));
             }
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
