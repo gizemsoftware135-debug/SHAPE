@@ -1,4 +1,4 @@
-﻿use egui::{
+use egui::{
     Color32, CornerRadius, FontFamily, FontId, Margin, Rect, Shadow, Stroke, Style, TextStyle,
     Ui, Vec2, Visuals,
 };
@@ -8,11 +8,11 @@ pub mod colors {
     use egui::Color32;
 
       /// Window shell background (`#DDE6F2` — ferah buz mavisi-gri zemin)
-    pub const CHROME_BG: Color32 = Color32::from_rgb(0xDD, 0xE6, 0xF2);
+    pub const CHROME_BG: Color32 = Color32::from_rgb(0xE4, 0xEB, 0xEA);
     /// Elevated card / menu bar background (`#F2F6FC` — açık buz mavisi kart)
-    pub const CARD_BG: Color32 = Color32::from_rgb(0xF2, 0xF6, 0xFC);
+    pub const CARD_BG: Color32 = Color32::from_rgb(0xF6, 0xF9, 0xF8);
     /// Menu bar background (`#E8EFF9` — üst menü şeridi)
-    pub const MENU_BG: Color32 = Color32::from_rgb(0xE8, 0xEF, 0xF9);
+    pub const MENU_BG: Color32 = Color32::from_rgb(0xDC, 0xE7, 0xE6);
     /// Editable input / cell background (`#FFFFFF` — net beyaz hücre)
     pub const INPUT_BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 
@@ -40,8 +40,8 @@ pub mod colors {
     pub const GRAPH_GRID: Color32 = Color32::from_rgb(0xA0, 0xB8, 0xD0);
 
     /// Crisp 1px Studio borders
-    pub const BORDER_DARK: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
-    pub const BORDER_MID: Color32 = Color32::from_rgb(0xDC, 0xE2, 0xEC);
+    pub const BORDER_DARK: Color32 = Color32::from_rgb(0xB9, 0xCB, 0xC9);
+    pub const BORDER_MID: Color32 = Color32::from_rgb(0xCF, 0xDC, 0xDA);
     pub const BORDER_LIGHT: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
     pub const BORDER_BLACK: Color32 = Color32::from_rgb(0xDC, 0xE2, 0xEC);
     #[allow(dead_code)]
@@ -49,17 +49,17 @@ pub mod colors {
     pub const BORDER_3D_LO: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
 
     /// Primary blue & hover accents
-    pub const WIN_BLUE: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
-    pub const WIN_BLUE_FILL: Color32 = Color32::from_rgb(0xC7, 0xDF, 0xFD);
-    pub const WIN_BLUE_HOVER: Color32 = Color32::from_rgb(0xEF, 0xF6, 0xFF);
-    pub const CELL_FOCUS_BLUE: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
-    pub const ROW_SELECT_TINT: Color32 = Color32::from_rgb(0xDB, 0xEA, 0xFE);
+    pub const WIN_BLUE: Color32 = Color32::from_rgb(0x0F, 0x76, 0x6E);
+    pub const WIN_BLUE_FILL: Color32 = Color32::from_rgb(0xBF, 0xE6, 0xDF);
+    pub const WIN_BLUE_HOVER: Color32 = Color32::from_rgb(0xE6, 0xF6, 0xF3);
+    pub const CELL_FOCUS_BLUE: Color32 = Color32::from_rgb(0x0F, 0x76, 0x6E);
+    pub const ROW_SELECT_TINT: Color32 = Color32::from_rgb(0xD3, 0xEF, 0xE9);
 
     /// Text colors
     pub const TEXT_BLACK: Color32 = Color32::from_rgb(0x1E, 0x29, 0x3B);
     pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x64, 0x74, 0x8B);
     pub const TEXT_DISABLED: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
-    pub const CURVE_GLYPH_BLUE: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
+    pub const CURVE_GLYPH_BLUE: Color32 = Color32::from_rgb(0x0F, 0x76, 0x6E);
     pub const STATUS_ERR_RED: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
     pub const STATUS_OK_GREEN: Color32 = Color32::from_rgb(0x16, 0xA3, 0x4A);
     pub const ACCENT_AMBER_BG: Color32 = Color32::from_rgb(0xFE, 0xF3, 0xC7);
@@ -327,9 +327,9 @@ pub fn apply_win32_theme(ctx: &egui::Context) {
 
     let mut style = Style::default();
     style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(6.0, 4.0);
+    style.spacing.item_spacing = Vec2::new(5.0, 3.0);
     style.spacing.window_margin = Margin::same(8);
-    style.spacing.button_padding = Vec2::new(8.0, 3.0);
+    style.spacing.button_padding = Vec2::new(7.0, 2.0);
     style.spacing.interact_size = Vec2::new(22.0, 20.0);
     style.spacing.combo_height = 240.0;
     style.spacing.scroll.bar_width = 10.0;
@@ -337,15 +337,17 @@ pub fn apply_win32_theme(ctx: &egui::Context) {
     style.spacing.scroll.foreground_color = false;
 
     style.text_styles = [
-        (TextStyle::Small, FontId::new(10.5, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(10.0, FontFamily::Proportional)),
         (TextStyle::Body, FontId::new(11.5, FontFamily::Proportional)),
         (TextStyle::Button, FontId::new(11.5, FontFamily::Proportional)),
-        (TextStyle::Heading, FontId::new(14.5, FontFamily::Proportional)),
+        (TextStyle::Heading, FontId::new(13.0, FontFamily::Proportional)),
         (TextStyle::Monospace, FontId::new(11.5, FontFamily::Monospace)),
     ]
     .into();
 
     ctx.set_style(style);
+    // Tüm yazı ve elemanları birlikte küçültür (1.0 = eski boyut).
+    ctx.set_zoom_factor(0.92);
 }
 
 pub fn bold_font(size: f32) -> FontId {
