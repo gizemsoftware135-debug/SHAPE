@@ -125,6 +125,8 @@ pub struct LinePropsDialogState {
     reglan_delayed: bool,
     /// Multi-stage narrowing mode (`çok kademeli`, `15677`) — switches Tab 1 to `Eksiltme M`.
     reglan_multistage: bool,
+    /// Reglan sekmesi `Genel` grubu: `[Jakar, Kırma, Çift katı]` (yalnız arayüz, henüz dosyaya kaydedilmez).
+    reglan_fabric: [bool; 3],
     /// Show all narrowing models across all structures (`Tüm modelleri göster`, `15681`).
     show_all_models: bool,
     /// K&W sleeve checkbox (`15675`) that disables `Genişlik` when checked.
@@ -174,6 +176,7 @@ impl Default for LinePropsDialogState {
             selected_struct: [0; 6],
             reglan_delayed: false,
             reglan_multistage: false,
+            reglan_fabric: [false; 3],
             show_all_models: false,
             kw_sleeve_no_width: false,
             bind_off_type_idx: 0,
@@ -286,6 +289,7 @@ impl LinePropsDialogState {
                             .get_raw("VerzoegertAusfuehren")
                             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "ja" | "true"))
                 });
+                self.reglan_fabric = [false; 3];
                 self.reglan_multistage = line.function == LineFunction::NarrowingMulti
                     || line.narrowing.as_ref().is_some_and(|n| {
                         n.modules.iter().any(|m| {
@@ -1306,7 +1310,7 @@ impl LinePropsDialogState {
         // GroupBox `Genel` (`222038.png`) with crisp vertical & horizontal dividers (`DLG-04`)
         let mut delayed_flag = self.reglan_delayed;
         let mut delayed_toggled = false;
-        let genel_top_h = if is_kw_sleeve { 64.0 } else { 44.0 };
+        let genel_top_h = 64.0;
         let genel_bot_h = 24.0;
         win32_group_box_on(ui, tr_en("Genel", "General"), TAB_PANE_BG, |ui| {
             let group_top = ui.cursor().top();
@@ -1412,7 +1416,16 @@ impl LinePropsDialogState {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_min_size(vec2(right_w, genel_top_h));
-                            win32_checkbox(ui, &mut is_multi, tr_en("çok kademeli", "multistage"));
+                            ui.horizontal_top(|ui| {
+                                win32_checkbox(ui, &mut is_multi, tr_en("çok kademeli", "multistage"));
+                                ui.add_space(12.0);
+                                ui.vertical(|ui| {
+                                    let [jakar, kirma, cift_kat] = &mut self.reglan_fabric;
+                                    win32_checkbox(ui, jakar, tr_en("Jakar", "Jacquard"));
+                                    win32_checkbox(ui, kirma, tr_en("Kırma", "Structure"));
+                                    win32_checkbox(ui, cift_kat, tr_en("Çift katı", "Double layer"));
+                                });
+                            });
                         },
                     );
                     ui.add_space(3.0);
