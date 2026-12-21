@@ -356,6 +356,175 @@ pub fn show_grid_area(
         state.editing_cell = Some((er, ec, init));
         state.editing_pristine = true;
     }
+
+    // Tablolardan sonra çizilir: canlı düzenleme de aynı karede yansır
+    show_size_summary(ui.ctx(), doc, state);
+}
+
+/// Bir tarafın ölçüleri: [Boy, Alt en, En geniş, Üst en].
+/// Programın kendi geometrisinden (aynalama ve kavisler dahil) okunur.
+/// Bitiş çizgisi (`closing`) ölçüye katılmaz.
+fn side_sizes(
+    segments: &[stoll_kalip_editoru::math::SegmentSpan],
+    closing: Option<usize>,
+    unit_cm: bool,
+    is_mm: bool,
+) -> [f64; 4] {
+    let Some(first) = segments.first() else {
+        return [0.0; 4];
+    };
+    let use_mm = unit_cm || is_mm;
+    let olcek = if unit_cm { 0.1 } else { 1.0 };
+    let (x0, y0) = if use_mm {
+        (first.start_mm.x, first.start_mm.y)
+    } else {
+        (first.start_st.0 as f64, first.start_st.1 as f64)
+    };
+    let (mut boy, mut alt, mut genis, mut ust) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+
+    for seg in segments.iter().filter(|s| Some(s.line_index) != closing) {
+        let (end_x, end_y) = if use_mm {
+            (seg.end_mm.x, seg.end_mm.y)
+        } else {
+            (seg.end_st.0 as f64, seg.end_st.1 as f64)
+        };
+        boy = (end_y - y0) * olcek;
+        ust = (end_x - x0).abs() * olcek;
+        if seg.line_index == 0 {
+            alt = ust;
+        }
+        // Kavisli çizgilerde en geniş nokta çizginin ortasında olabilir
+        let poly = if use_mm { &seg.polyline_mm } else { &seg.polyline_st };
+        for nokta in poly {
+            genis = genis.max((nokta.x - x0).abs() * olcek);
+        }
+    }
+
+    [boy, alt, genis, ust]
+}
+
+/// Sol alt köşede Sol / Sağ / Fark ölçü kutusu (her karede yeniden hesaplanır).
+fn show_size_summary(ctx: &egui::Context, doc: &FormDocument, state: &UiState) {
+    if state.any_modal_open() {
+        return;
+    }
+    let idx = state.selected_elem;
+    let geometri = evaluate_document_geometry(doc);
+    let (Some(el), Some(eg)) = (doc.elements.get(idx), geometri.elements.get(idx)) else {
+        return;
+    };
+
+    let unit_cm = state.grid_unit_cm;
+    let is_mm = doc.header.input_format == InputFormat::Mm;
+    let sol_bitis = closing_line_index(el, LineSide::Left);
+    // Aynalı elemanda sağ liste boş olabilir; geometri soldan aynalar
+    let sag_bitis = if el.mirrored && el.right_lines.is_empty() {
+        sol_bitis
+    } else {
+        closing_line_index(el, LineSide::Right)
+    };
+    let sol = side_sizes(&eg.left_segments, sol_bitis, unit_cm, is_mm);
+    let sag = side_sizes(&eg.right_segments, sag_bitis, unit_cm, is_mm);
+    // Orta boşluk dahil, sol uçtan sağ uca
+    let toplam_en = if unit_cm {
+        eg.max_width_mm / 10.0
+    } else if is_mm {
+        eg.max_width_mm
+    } else {
+        f64::from(eg.max_width_stitches)
+    };
+
+    let fmt = |v: f64| {
+        if unit_cm {
+            format_cm_val(v)
+        } else if is_mm {
+            format!("{v:.1}")
+        } else {
+            format!("{v:.0}")
+        }
+    };
+    let (boy_birim, en_birim) = if unit_cm {
+        ("cm", "cm")
+    } else if is_mm {
+        ("mm", "mm")
+    } else {
+        (tr_en("May", "Rows"), tr_en("İğne", "Sts"))
+    };
+
+    egui::Area::new(egui::Id::new("sol_sag_olcu_kutusu"))
+        // Konumu değiştirmek için: (sağa, yukarı için eksi)
+        .anchor(Align2::LEFT_BOTTOM, vec2(8.0, -34.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            Frame::NONE
+                .fill(Color32::WHITE)
+                .stroke(Stroke::new(1.0_f32, colors::BORDER_MID))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    egui::Grid::new("sol_sag_olcu_grid")
+                        .num_columns(4)
+                        .spacing(vec2(12.0, 3.0))
+                        .show(ui, |ui| {
+                            let cell = |ui: &mut Ui, text: String, color: Color32, bold: bool| {
+                                let font = if bold { bold_font(11.5) } else { regular_font(11.5) };
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(text).font(font).color(color))
+                                        .extend(),
+                                );
+                            };
+
+                            for title in [
+                                tr_en("Ölçü", "Size"),
+                                tr_en("Sol", "Left"),
+                                tr_en("Sağ", "Right"),
+                                tr_en("Fark", "Diff"),
+                            ] {
+                                cell(ui, title.to_string(), colors::WIN_BLUE, true);
+                            }
+                            ui.end_row();
+
+                            let rows = [
+                                (tr_en("Boy", "Height"), boy_birim),
+                                (tr_en("Alt en", "Bottom width"), en_birim),
+                                (tr_en("En geniş", "Max width"), en_birim),
+                                (tr_en("Üst en", "Top width"), en_birim),
+                            ];
+                            for (i, (name, birim)) in rows.into_iter().enumerate() {
+                                let fark = sol[i] - sag[i];
+                                let farkli = fark.abs() >= 0.005;
+                                let fark_text = if !farkli {
+                                    "0".to_string()
+                                } else if fark > 0.0 {
+                                    format!("{} +{}", tr_en("Sol", "L"), fmt(fark))
+                                } else {
+                                    format!("{} +{}", tr_en("Sağ", "R"), fmt(-fark))
+                                };
+
+                                cell(ui, format!("{name} ({birim})"), colors::TEXT_SECONDARY, false);
+                                cell(ui, fmt(sol[i]), colors::TEXT_BLACK, false);
+                                cell(ui, fmt(sag[i]), colors::TEXT_BLACK, false);
+                                cell(
+                                    ui,
+                                    fark_text,
+                                    if farkli { colors::STATUS_ERR_RED } else { colors::TEXT_BLACK },
+                                    farkli,
+                                );
+                                ui.end_row();
+                            }
+                        });
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}: {} {}",
+                            tr_en("Toplam en", "Total width"),
+                            fmt(toplam_en),
+                            en_birim
+                        ))
+                        .font(bold_font(11.5))
+                        .color(colors::TEXT_BLACK),
+                    );
+                });
+        });
 }
 
 fn show_unit_toggle_pill(
