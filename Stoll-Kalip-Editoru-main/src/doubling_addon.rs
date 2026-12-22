@@ -1,14 +1,14 @@
 //! Optional "Doubling Eklentisi" (`Doubling Add-on`) manager for Stoll M1plus 8.0.010.
 //!
-//! Enables per-line doubling settings (1'li / 2'li / 3'lü jacquard racking, even/odd
+//! Enables per-line doubling settings (1'li / 2'li / 3'lü / 4'lü jacquard racking, even/odd
 //! needle parity alignment, and center-out symmetric distribution) encoded inside the
-//! unused `AnzahlMaschen` field (`10..=35`) of `Funktion = 1` doubling lines without
+//! unused `AnzahlMaschen` field (`10..=233`) of `Funktion = 1` doubling lines without
 //! adding any extra M1plus modules.
 //!
 //! Safety guarantees:
 //! - Strictly verifies the exact supported M1plus `8.0.010` signature before patching.
 //! - Uses zero base relocations, zero writable global variables, and zero stack leaks.
-//! - Leaves all existing/normal lines (`AnzahlMaschen` outside `10..=35`) 100% unchanged.
+//! - Leaves all existing/normal lines (`AnzahlMaschen` outside `10..=233`) 100% unchanged.
 //! - Backs up the untouched original atomically and never overwrites a valid backup.
 //! - User-facing messages never expose internal DLL filenames.
 
@@ -29,7 +29,8 @@ const CAVE_RVA: u32 = 0x0012_1000;
 const CAVE_VA: u32 = IMAGE_BASE + CAVE_RVA;
 const CAVE_RAW_OFF: usize = 0x0011_b200;
 const CAVE_TOTAL_LEN: usize = 0x2000; // 8192 bytes in dedicated `.klpd` section, 0 relocs
-const MARKER_BYTES: &[u8; 8] = b"KLPD26\0\0";
+const MARKER_BYTES: &[u8; 8] = b"KLPD27\0\0";
+const MARKER_BYTES_V26: &[u8; 8] = b"KLPD26\0\0";
 const MARKER_BYTES_V25: &[u8; 8] = b"KLPD25\0\0";
 const MARKER_BYTES_V24: &[u8; 8] = b"KLPD24\0\0";
 const MARKER_BYTES_V23: &[u8; 8] = b"KLPD23\0\0";
@@ -241,6 +242,7 @@ fn file_has_any_klpd_marker(path: &Path) -> bool {
     matches!(
         read_marker_at_tail(path).as_ref(),
         Some(MARKER_BYTES)
+            | Some(MARKER_BYTES_V26)
             | Some(MARKER_BYTES_V25)
             | Some(MARKER_BYTES_V24)
             | Some(MARKER_BYTES_V23)
@@ -707,7 +709,7 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
     let mut a = Asm::new(CAVE_VA);
     a.emit(MARKER_BYTES);
 
-    // ── fetch_edge_code_mdv(esi = M3_Mdv*, edi = uint16_t edge_index) -> al = code (0 or 10..=177) ──
+    // ── fetch_edge_code_mdv(esi = M3_Mdv*, edi = uint16_t edge_index) -> al = code (0 or 10..=233) ──
     // Preserves ebx, ecx, edx, esi, edi, ebp. Zero globals, zero relocations.
     let va_fetch_mdv = a.cur_va();
     a.emit(&[0x53, 0x51, 0x52, 0x56, 0x57]); // push ebx, ecx, edx, esi, edi
@@ -764,7 +766,7 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
     a.emit(&[0x0f, 0xb6, 0xc1]); // movzx eax, cl
     a.emit(&[0x3c, 10]); // cmp al, 10
     let jfm_z8 = a.jmp_placeholder(&[0x0f, 0x82]);
-    a.emit(&[0x3c, 177]); // cmp al, 177
+    a.emit(&[0x3c, 233]); // cmp al, 233
     let jfm_z9 = a.jmp_placeholder(&[0x0f, 0x87]);
     let jfm_done = a.jmp_placeholder(&[0xe9]);
 
@@ -780,7 +782,7 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
     a.patch_rel(jfm_done, va_fm_done);
     a.emit(&[0x5f, 0x5e, 0x5a, 0x59, 0x5b, 0xc3]); // pop edi,esi,edx,ecx,ebx; ret
 
-    // ── fetch_edge_code(eax = caller_ebp, dl = is_right) -> al = code (0 or 10..=177) ──
+    // ── fetch_edge_code(eax = caller_ebp, dl = is_right) -> al = code (0 or 10..=233) ──
     // Preserves ebx, ecx, edx, esi, edi, ebp. Zero globals, zero relocations.
     let va_fetch = a.cur_va();
     a.emit(&[0x56, 0x57]); // push esi, edi
@@ -912,7 +914,7 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
     a.emit(&[0x2c, 10, 0x0f, 0xb6, 0xc0, 0xb1, 7, 0xf6, 0xf1, 0xc0, 0xe8, 0x03]);
     a.emit(&[0x84, 0xc0]); // test al, al (0 = Auto1)
     let jc_ret1 = a.jmp_placeholder(&[0x0f, 0x84]); // jz .cov_ret
-    a.emit(&[0x0f, 0xb6, 0xc8, 0x41]); // movzx ecx, al; inc ecx (2 or 3)
+    a.emit(&[0x0f, 0xb6, 0xc8, 0x41]); // movzx ecx, al; inc ecx (2, 3 or 4)
     // arg2 = [esp+8], arg3 = [esp+12], arg4 = [esp+16], arg5 = [esp+20]
     for &(sp_off, is_cnt) in &[(8u8, true), (12u8, true), (16u8, false), (20u8, false)] {
         a.emit(&[0x8b, 0x44, 0x24, sp_off]); // mov eax, [esp + sp_off]
@@ -931,7 +933,7 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
     a.patch_rel(jc_ret1, va_cov_ret);
     a.emit(&[0xc3]); // ret
 
-    // ── div_hook_l & div_hook_r (preserves edx! Supports exact /2 for Jakar2 and /3 for Jakar3) ──
+    // ── div_hook_l & div_hook_r (preserves edx! Supports exact /2 for Jakar2, /3 for Jakar3 and /4 for Jakar4) ──
     let mut emit_div_hook = |is_right: u8, skip_va: u32, take_va: u32, cont_va: u32| -> u32 {
         let entry = a.cur_va();
         a.emit(&[0x84, 0xc9]); // test cl, cl
@@ -943,11 +945,30 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
         a.emit(&[0x84, 0xc0]); // test al, al
         let j_skip0 = a.jmp_placeholder(&[0x0f, 0x84]);
         a.patch_rel(j_skip0, skip_va);
-        // decode racking_idx = ((al - 10) / 7) >> 3  (0=Auto1, 1=Jacquard2, 2=Jacquard3)
+        // decode racking_idx = ((al - 10) / 7) >> 3  (0=Auto1, 1=Jacquard2, 2=Jacquard3, 3=Jacquard4)
         a.emit(&[0x2c, 10, 0x0f, 0xb6, 0xc0, 0xb1, 7, 0xf6, 0xf1, 0xc0, 0xe8, 0x03]);
         a.emit(&[0x3c, 1]); // cmp al, 1 (Jacquard2)
         let je_take2 = a.jmp_placeholder(&[0x0f, 0x84]);
         a.patch_rel(je_take2, take_va);
+        a.emit(&[0x3c, 3]); // cmp al, 3 (Jacquard4)
+        let jne_not4 = a.jmp_placeholder(&[0x0f, 0x85]);
+        // For Jacquard4: count_reg = max(1, count_reg / 2) so Stoll's `* 0.5` yields `count / 4`.
+        if is_right == 0 {
+            a.emit(&[0xd1, 0xff]); // sar edi, 1
+        } else {
+            a.emit(&[0xd1, 0xfe]); // sar esi, 1
+        }
+        let j_ok4 = a.jmp_placeholder(&[0x0f, 0x8f]); // jg .ok4
+        if is_right == 0 {
+            a.emit(&[0xbf, 0x01, 0x00, 0x00, 0x00]); // mov edi, 1
+        } else {
+            a.emit(&[0xbe, 0x01, 0x00, 0x00, 0x00]); // mov esi, 1
+        }
+        let va_ok4 = a.cur_va();
+        a.patch_rel(j_ok4, va_ok4);
+        a.jmp_abs(take_va);
+        let va_not4 = a.cur_va();
+        a.patch_rel(jne_not4, va_not4);
         a.emit(&[0x3c, 2]); // cmp al, 2 (Jacquard3)
         let jne_skip = a.jmp_placeholder(&[0x0f, 0x85]);
         a.patch_rel(jne_skip, skip_va);
@@ -1122,7 +1143,7 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
     a.emit(&[0x89, 0xc3]); // mov ebx, eax (caller_ebp)
     a.emit(&[0x0f, 0xb6, 0xc2, 0x89, 0x45, 0x00]); // [ebp+0x00] = is_right
     a.emit(&[0x0f, 0xb6, 0xc1, 0xc1, 0xe8, 0x07, 0x89, 0x45, 0x4c]); // [ebp+0x4c] = spread_mode
-    a.emit(&[0x0f, 0xb6, 0xc1, 0xc1, 0xe8, 0x04, 0x83, 0xe0, 0x03, 0x40, 0x89, 0x45, 0x5c]); // [ebp+0x5c] = rack (1..=3)
+    a.emit(&[0x0f, 0xb6, 0xc1, 0xc1, 0xe8, 0x04, 0x83, 0xe0, 0x03, 0x40, 0x89, 0x45, 0x5c]); // [ebp+0x5c] = rack (1..=4)
     a.emit(&[0x0f, 0xb6, 0xc1, 0x83, 0xe0, 0x03, 0x89, 0x45, 0x04]); // [ebp+0x04] = mult (0..=3)
     a.emit(&[0x0f, 0xbe, 0xc5, 0x89, 0x45, 0x08]); // [ebp+0x08] = shift
     a.emit(&[0xc7, 0x45, 0x38, 0x00, 0x00, 0x00, 0x00]); // [ebp+0x38] = best_flag = 0
@@ -1986,7 +2007,7 @@ pub fn patch_kaw_utils_bytes(orig: &[u8]) -> Result<Vec<u8>, String> {
         a.emit(&[0x81, 0xeb]); // sub ebx, (va_mpic - IMAGE_BASE)
         a.emit_u32(va_mpic - IMAGE_BASE);
 
-        // 1) Check current edge has Doubling Add-on enabled (code 10..=177).
+        // 1) Check current edge has Doubling Add-on enabled (code 10..=233).
         //    Applies to BOTH proportional spread and constant uniform-step modes!
         //    If not enabled (0 / 1), run Stoll's exact original table/hole check untouched.
         a.emit(&[0x56]); // push esi (save seg_idx)
@@ -2490,7 +2511,8 @@ pub fn restore_doubling_addon(bin_dir: &Path) -> Result<String, String> {
 }
 
 /// Validate that a single doubling (`Reglan M`) line's needle count (`|delta_x|`) is divisible by
-/// `2` when 2'li jacquard racking is selected, or by `3` when 3'lü jacquard racking is selected.
+/// `2` when 2'li jacquard racking is selected, or by `3` when 3'lü jacquard racking is selected,
+/// or by `4` when 4'lü jacquard racking is selected.
 pub fn validate_doubling_divisibility_line(
     side_tr: &str,
     side_en: &str,
@@ -2548,6 +2570,15 @@ pub fn validate_doubling_divisibility_line(
                 None
             }
         }
+        DoublingRacking::Jacquard4 => {
+            if dx != 0 && dx % 4 != 0 {
+                Some((4, dx))
+            } else if rx != 0 && rx % 4 != 0 {
+                Some((4, rx))
+            } else {
+                None
+            }
+        }
         DoublingRacking::Auto1 => None,
     };
     match bad_val {
@@ -2569,11 +2600,20 @@ pub fn validate_doubling_divisibility_line(
                 "{side_tr} çizgi No: {line_index} — 3'lü jakar kırmalı doubling seçilmiş ancak eksiltme sayısı ({v}) 3'ün katı değil. Lütfen 3'ün katı bir sayı girin."
             )
         }),
+        Some((4, v)) => Some(if is_en() {
+            format!(
+                "{side_en} line No: {line_index} — 4-jacquard doubling is selected, but the decrease count ({v}) is not a multiple of 4. Please enter a multiple of 4."
+            )
+        } else {
+            format!(
+                "{side_tr} çizgi No: {line_index} — 4'lü jakar kırmalı doubling seçilmiş ancak eksiltme sayısı ({v}) 4'ün katı değil. Lütfen 4'ün katı bir sayı girin."
+            )
+        }),
         _ => None,
     }
 }
 
-/// Validate all elements and lines in `doc` for 2'li / 3'lü doubling divisibility before saving.
+/// Validate all elements and lines in `doc` for 2'li / 3'lü / 4'lü doubling divisibility before saving.
 pub fn validate_document_doubling_divisibility(
     doc: &crate::model::FormDocument,
 ) -> Option<String> {
@@ -2885,6 +2925,21 @@ mod tests {
 
         line.stitches = 21;
         line.step_x = 21;
+        assert!(validate_doubling_divisibility_line("Sol", "Left", 2, &line).is_none());
+
+        line.narrowing.as_mut().unwrap().stitch_count = DoublingSettings {
+            racking: DoublingRacking::Jacquard4,
+            multiple: DoublingMultiple::Auto,
+            center_out: true,
+            shift: 0,
+        }
+        .encode_to_stitch_count();
+        line.stitches = 22;
+        line.step_x = 22;
+        assert!(validate_doubling_divisibility_line("Sol", "Left", 2, &line).is_some());
+
+        line.stitches = 24;
+        line.step_x = 24;
         assert!(validate_doubling_divisibility_line("Sol", "Left", 2, &line).is_none());
     }
 }
