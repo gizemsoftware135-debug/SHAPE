@@ -29,7 +29,7 @@ fn main() {
         let manifest_xml = format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{ver_quad_dots}" processorArchitecture="*" name="GokhanYucel.StollKalipEditoru" type="win32"/>
+  
   <description>Stoll .shp / .shv Kalıp Editörü</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -81,7 +81,7 @@ fn main() {
     let manifest_xml = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{ver_quad_dots}" processorArchitecture="*" name="GokhanYucel.StollKalipEditoru" type="win32"/>
+  
   <description>Stoll .shp / .shv Kalıp Editörü</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -117,11 +117,11 @@ fn main() {
            BEGIN\r\n\
              BLOCK \"040904B0\"\r\n\
              BEGIN\r\n\
-               VALUE \"CompanyName\", \"Gökhan Yücel\"\r\n\
+               VALUE \"CompanyName\", \"DESENCİİSA\"\r\n\
                VALUE \"FileDescription\", \"Stoll .shp / .shv Kalıp Editörü\"\r\n\
                VALUE \"FileVersion\", \"{pkg_ver}\"\r\n\
                VALUE \"InternalName\", \"Stoll_Kalip_Editoru\"\r\n\
-               VALUE \"LegalCopyright\", \"Copyright (c) 2026 Gökhan\"\r\n\
+               VALUE \"LegalCopyright\", \"Copyright (c) 2026 DESENCİİSA\"\r\n\
                VALUE \"OriginalFilename\", \"Stoll_Kalip_Editoru.exe\"\r\n\
                VALUE \"ProductName\", \"Stoll Kalıp Editörü\"\r\n\
                VALUE \"ProductVersion\", \"{pkg_ver}\"\r\n\
@@ -258,18 +258,17 @@ fn write_win32_res_from_ico(ico_path: &Path, manifest_xml: &[u8], res_path: &Pat
         let bytes_in_res =
             u32::from_le_bytes([ico[e + 8], ico[e + 9], ico[e + 10], ico[e + 11]]) as usize;
         let img_offset =
-            u32::from_le_bytes([ico[e + 12], ico[e + 13], ico[e + 14], ico[e + 15]]) as usize;
-        if img_offset.saturating_add(bytes_in_res) > ico.len() {
-            return false;
-        }
-        let icon_id = (i + 1) as u16;
-        push_res_entry(&mut res, 3, icon_id, &ico[img_offset..img_offset + bytes_in_res]);
-        // GRPICONDIRENTRY: first 12 bytes identical to ICONDIRENTRY + u16 resource ID
-        grp.extend_from_slice(&ico[e..e + 12]);
-        grp.extend_from_slice(&icon_id.to_le_bytes());
-    }
-    push_res_entry(&mut res, 14, 1, &grp);
-    push_res_entry(&mut res, 24, 1, manifest_xml);
-
-    std::fs::write(res_path, &res).is_ok()
+u32::from_le_bytes([ico[e + 12], ico[e + 13], ico[e + 14], ico[e + 15]]) as usize;
+if img_offset.saturating_add(bytes_in_res) > ico.len() {
+return false;
+}
+let icon_id = (i + 1) as u16;
+push_res_entry(&mut res, 3, icon_id, &ico[img_offset..img_offset + bytes_in_res]);
+// GRPICONDIRENTRY: first 12 bytes identical to ICONDIRENTRY + u16 resource ID
+grp.extend_from_slice(&ico[e..e + 12]);
+grp.extend_from_slice(&icon_id.to_le_bytes());
+}
+push_res_entry(&mut res, 14, 1, &grp);
+push_res_entry(&mut res, 24, 1, manifest_xml);
+std::fs::write(res_path, &res).is_ok()
 }
