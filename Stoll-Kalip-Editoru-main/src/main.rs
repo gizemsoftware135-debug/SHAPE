@@ -93,14 +93,72 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-/// Load the custom 64×64 Stoll Kalıp Editörü icon (`assets/app_icon_64.rgba`).
+/// Load the window icon directly from `assets/app.ico` (supports 32-bit BMP/DIB ICO entries).
 fn build_app_icon() -> egui::IconData {
-    const APP_ICON_RGBA: &[u8] = include_bytes!("../assets/app_icon_64.rgba");
-    let w = u16::from_le_bytes([APP_ICON_RGBA[0], APP_ICON_RGBA[1]]) as u32;
-    let h = u16::from_le_bytes([APP_ICON_RGBA[2], APP_ICON_RGBA[3]]) as u32;
+    const ICO: &[u8] = include_bytes!("../assets/app.ico");
+    let count = u16::from_le_bytes([ICO[4], ICO[5]]) as usize;
+
+    // En yüksek çözünürlüklü 32-bit ikonu seç
+    let mut best_offset = 0usize;
+    let mut best_size = 0usize;
+    let mut best_dim = 0u32;
+
+    for i in 0..count {
+        let entry = 6 + i * 16;
+        let w = if ICO[entry] == 0 { 256 } else { ICO[entry] as u32 };
+        let h = if ICO[entry + 1] == 0 { 256 } else { ICO[entry + 1] as u32 };
+        let bpp = u16::from_le_bytes([ICO[entry + 6], ICO[entry + 7]]);
+        let size = u32::from_le_bytes([
+            ICO[entry + 8],
+            ICO[entry + 9],
+            ICO[entry + 10],
+            ICO[entry + 11],
+        ]) as usize;
+        let offset = u32::from_le_bytes([
+            ICO[entry + 12],
+            ICO[entry + 13],
+            ICO[entry + 14],
+            ICO[entry + 15],
+        ]) as usize;
+
+        // PNG imzası varsa atla (harici kütüphanesiz sadece BMP/DIB okunur)
+        if ICO.get(offset..offset + 4) == Some(b"\x89PNG") {
+            continue;
+        }
+
+        if (bpp == 32 || best_size == 0) && w >= best_dim {
+            best_dim = w.max(h);
+            best_offset = offset;
+            best_size = size;
+        }
+    }
+
+    let dib = &ICO[best_offset..best_offset + best_size];
+    let header_size = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]) as usize;
+    let width = i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]).unsigned_abs();
+    let height = (i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]).unsigned_abs()) / 2;
+
+    let pixels = &dib[header_size..];
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+
+    // ICO içindeki BMP verisi alttan üste (bottom-up) ve BGRA sırasındadır
+    for y in 0..height {
+        let src_row = ((height - 1 - y) * width * 4) as usize;
+        let dst_row = (y * width * 4) as usize;
+        for x in 0..width {
+            let s = src_row + (x * 4) as usize;
+            let d = dst_row + (x * 4) as usize;
+            rgba[d] = pixels[s + 2];     // R
+            rgba[d + 1] = pixels[s + 1]; // G
+            rgba[d + 2] = pixels[s];     // B
+            rgba[d + 3] = pixels[s + 3]; // A
+        }
+    }
+
     egui::IconData {
-        rgba: APP_ICON_RGBA[4..].to_vec(),
-        width: w,
-        height: h,
+        rgba,
+        width,
+        height,
     }
 }
+
