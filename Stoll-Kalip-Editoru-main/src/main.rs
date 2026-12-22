@@ -13,8 +13,39 @@ use stoll_kalip_editoru::catalog::{
 
 use crate::app::KalipEditorApp;
 
+fn install_crash_log_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let dir = UserSettings::appdata_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let log_path = dir.join("crash.log");
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let bt = std::backtrace::Backtrace::force_capture();
+        let entry = format!(
+            "=== CRASH v{} (unix={ts}) ===\n{info}\nBacktrace:\n{bt}\n\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            use std::io::Write;
+            let _ = f.write_all(entry.as_bytes());
+        }
+        default_hook(info);
+    }));
+}
+
 fn main() -> eframe::Result<()> {
+    install_crash_log_hook();
     if let Some(code) = stoll_kalip_editoru::m1_integration::try_handle_cli_action() {
+        std::process::exit(code);
+    }
+    if let Some(code) = stoll_kalip_editoru::doubling_addon::try_handle_cli_action() {
         std::process::exit(code);
     }
     let initial_paths: Vec<PathBuf> =
@@ -37,7 +68,7 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Yeni - Stoll Kalıp Editörü")
-        .with_min_inner_size([960.0, 640.0])
+        .with_min_inner_size([760.0, 500.0])
         .with_drag_and_drop(true)
         .with_icon(icon_data);
 

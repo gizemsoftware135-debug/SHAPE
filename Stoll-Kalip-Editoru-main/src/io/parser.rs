@@ -199,7 +199,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                             },
                             ..FadeOutProps::default()
                         });
-                        k.child_order.push(KanteChildSlot::FadeOut);
+                        if !k.child_order.contains(&KanteChildSlot::FadeOut) {
+                            k.child_order.push(KanteChildSlot::FadeOut);
+                        }
                         active = ActiveSection::FadeOut;
                     }
                 }
@@ -212,7 +214,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                             },
                             ..NarrowingProps::default()
                         });
-                        k.child_order.push(KanteChildSlot::Narrowing);
+                        if !k.child_order.contains(&KanteChildSlot::Narrowing) {
+                            k.child_order.push(KanteChildSlot::Narrowing);
+                        }
                         active = ActiveSection::Narrowing;
                     }
                 }
@@ -225,7 +229,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                             },
                             ..WideningProps::default()
                         });
-                        k.child_order.push(KanteChildSlot::Widening);
+                        if !k.child_order.contains(&KanteChildSlot::Widening) {
+                            k.child_order.push(KanteChildSlot::Widening);
+                        }
                         active = ActiveSection::Widening;
                     }
                 }
@@ -238,7 +244,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                             },
                             ..BindingOffProps::default()
                         });
-                        k.child_order.push(KanteChildSlot::BindingOff);
+                        if !k.child_order.contains(&KanteChildSlot::BindingOff) {
+                            k.child_order.push(KanteChildSlot::BindingOff);
+                        }
                         active = ActiveSection::BindingOff;
                     }
                 }
@@ -387,7 +395,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                                 raw_entries: Vec::new(),
                             },
                         });
-                        k.child_order.push(KanteChildSlot::Curve);
+                        if !k.child_order.contains(&KanteChildSlot::Curve) {
+                            k.child_order.push(KanteChildSlot::Curve);
+                        }
                         active = ActiveSection::Curve;
                     }
                 }
@@ -395,7 +405,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                     if let Some(k) = current_kante_mut(&mut elements, active_side) {
                         if k.curve.is_none() {
                             k.curve = Some(CurveData::default());
+                            if !k.child_order.contains(&KanteChildSlot::Curve) {
                             k.child_order.push(KanteChildSlot::Curve);
+                        }
                         }
                         if let Some(ref mut c) = k.curve {
                             let idx = sec_val
@@ -423,7 +435,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                                 raw_entries: Vec::new(),
                             },
                         });
-                        k.child_order.push(KanteChildSlot::ConnectionPoints);
+                        if !k.child_order.contains(&KanteChildSlot::ConnectionPoints) {
+                            k.child_order.push(KanteChildSlot::ConnectionPoints);
+                        }
                         active = ActiveSection::ConnectionPoints;
                     }
                 }
@@ -431,7 +445,9 @@ pub fn parse_form_text(text: &str, ole: OlePreservedStreams) -> Result<FormDocum
                     if let Some(k) = current_kante_mut(&mut elements, active_side) {
                         if k.connection_points.is_none() {
                             k.connection_points = Some(ConnectionPoints::default());
+                            if !k.child_order.contains(&KanteChildSlot::ConnectionPoints) {
                             k.child_order.push(KanteChildSlot::ConnectionPoints);
+                        }
                         }
                         if let Some(ref mut cp) = k.connection_points {
                             cp.points.push(ConnectPoint {

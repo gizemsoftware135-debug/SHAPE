@@ -148,6 +148,175 @@ impl Default for FadeOutProps {
     }
 }
 
+impl FadeOutProps {
+    /// True when this `FadeOutProps` carries no real fade-out modules or custom properties
+    /// (created solely to store packed Doubling Add-on margins in `offset_x`).
+    pub fn is_synthetic_margin_only(&self) -> bool {
+        let def = Self::default();
+        self.modules.is_empty()
+            && self.raw.raw_entries.is_empty()
+            && self.raw.original_header.is_none()
+            && self.fill_offset_x == def.fill_offset_x
+            && self.fill_offset_y == def.fill_offset_y
+            && self.no_auto_fade_out == def.no_auto_fade_out
+            && self.for_all_structures == def.for_all_structures
+            && self.use_module_color == def.use_module_color
+    }
+}
+
+/// Per-line doubling jacquard racking width stored inside `NarrowingProps::stitch_count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DoublingRacking {
+    #[default]
+    Auto1 = 1,
+    Jacquard2 = 2,
+    Jacquard3 = 3,
+}
+
+/// Per-line doubling repeat width multiple (`Rapor en katı`) stored inside `NarrowingProps::stitch_count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DoublingMultiple {
+    #[default]
+    Auto = 0,
+    Odd = 1,
+    Even = 2,
+    Mult3 = 3,
+}
+
+/// Per-line Advanced Doubling settings encoded into the unused `AnzahlMaschen` field
+/// (`1` = default Stoll behavior; `10..=177` = bijective `(racking, multiple, center_out, shift)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DoublingSettings {
+    pub racking: DoublingRacking,
+    pub multiple: DoublingMultiple,
+    pub center_out: bool,
+    /// Shift entire doubling placement by `-3..=+3` needles.
+    pub shift: i8,
+}
+
+impl Default for DoublingSettings {
+    fn default() -> Self {
+        Self {
+            racking: DoublingRacking::Auto1,
+            multiple: DoublingMultiple::Auto,
+            center_out: true,
+            shift: 0,
+        }
+    }
+}
+
+impl DoublingSettings {
+    /// True only when strictly matching untouched original Stoll behavior
+    /// (`Otomatik 1'li`, `Otomatik rapor`, `Eşit şekilde yay: Kapalı`, `Kaydır: 0`).
+    pub fn is_original_stoll(self) -> bool {
+        self.racking == DoublingRacking::Auto1
+            && self.multiple == DoublingMultiple::Auto
+            && !self.center_out
+            && self.shift == 0
+    }
+
+    pub fn is_default(self) -> bool {
+        self.is_original_stoll()
+    }
+
+    /// Encode into `u8`-safe range `10..=177` (bijective over all 168 combinations).
+    /// Untouched Stoll lines stay `0`/`1` until modified with the Doubling Add-on active,
+    /// so `center_out = false` (`13` for `Auto1, Auto, shift=0`) selects constant uniform pitch
+    /// rather than falling back to legacy Stoll placement.
+    pub fn encode_to_stitch_count(self) -> i32 {
+        let r_idx = (self.racking as i32) - 1; // 0..=2
+        let m_idx = self.multiple as i32; // 0..=3
+        let c_bit = if self.center_out { 1 } else { 0 }; // 0..=1
+        let s_idx = (self.shift.clamp(-3, 3) + 3) as i32; // 0..=6
+        10 + (((r_idx * 4 + m_idx) * 2 + c_bit) * 7 + s_idx)
+    }
+
+    pub fn decode_from_stitch_count(val: i32) -> Self {
+        if !(10..=177).contains(&val) {
+            return Self {
+                racking: DoublingRacking::Auto1,
+                multiple: DoublingMultiple::Auto,
+                center_out: false,
+                shift: 0,
+            };
+        }
+        let mut v = val - 10;
+        let s_idx = v % 7;
+        v /= 7;
+        let center_out = (v & 1) != 0;
+        v >>= 1;
+        let m_idx = v & 3;
+        let r_idx = v >> 2;
+        let racking = match r_idx {
+            0 => DoublingRacking::Auto1,
+            1 => DoublingRacking::Jacquard2,
+            2 => DoublingRacking::Jacquard3,
+            _ => return Self::default(),
+        };
+        let multiple = match m_idx {
+            0 => DoublingMultiple::Auto,
+            1 => DoublingMultiple::Odd,
+            2 => DoublingMultiple::Even,
+            3 => DoublingMultiple::Mult3,
+            _ => return Self::default(),
+        };
+        let shift = (s_idx - 3) as i8;
+        Self {
+            racking,
+            multiple,
+            center_out,
+            shift,
+        }
+    }
+
+    /// Unused bit 15 in `[Ausblenden] OffsetX` storing sequential doubling mode
+    /// (`true`: left side stays on row `Y`, right side shifts to row `Y - 1`, both half-width).
+    pub const SEQ_RIGHT_THEN_LEFT_BIT: i32 = 0x8000;
+
+    /// Pack `(margin_left, margin_right)` (each `0..=32767` needles, practically unlimited)
+    /// into `[Ausblenden] OffsetX` (`i32`, always non-negative so Stoll parsers accept it).
+    pub fn pack_margins(margin_left: i32, margin_right: i32) -> i32 {
+        let l = margin_left.clamp(0, 32767) as u32;
+        let r = margin_right.clamp(0, 32767) as u32;
+        ((r << 16) | l) as i32
+    }
+
+    /// Pack `(margin_left, margin_right, seq_right_then_left)` into `[Ausblenden] OffsetX`.
+    pub fn pack_margins_and_seq(
+        margin_left: i32,
+        margin_right: i32,
+        seq_right_then_left: bool,
+    ) -> i32 {
+        let base = Self::pack_margins(margin_left, margin_right);
+        if seq_right_then_left {
+            base | Self::SEQ_RIGHT_THEN_LEFT_BIT
+        } else {
+            base
+        }
+    }
+
+    /// Unpack `(margin_left, margin_right)` from `[Ausblenden] OffsetX`.
+    pub fn unpack_margins(offset_x: i32) -> (i32, i32) {
+        let u = offset_x as u32;
+        let l = (u & 0x7fff) as i32;
+        let r = ((u >> 16) & 0x7fff) as i32;
+        (l, r)
+    }
+
+    /// Unpack the sequential doubling flag (`bit 15`) from `[Ausblenden] OffsetX`.
+    pub fn unpack_seq_flag(offset_x: i32) -> bool {
+        offset_x >= 0 && (offset_x & Self::SEQ_RIGHT_THEN_LEFT_BIT) != 0
+    }
+
+    /// Swap physical left/right exclusion margins when swapping left & right edges,
+    /// preserving the sequential doubling flag.
+    pub fn swap_margins(offset_x: i32) -> i32 {
+        let (l, r) = Self::unpack_margins(offset_x);
+        let seq = Self::unpack_seq_flag(offset_x);
+        Self::pack_margins_and_seq(r, l, seq)
+    }
+}
+
 /// `[Mindern]` — Reglan / Narrowing properties (Tab 2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NarrowingProps {
@@ -399,4 +568,93 @@ pub enum KanteChildSlot {
 pub struct ExternalLocalModule {
     pub guid: String,
     pub name: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubling_settings_roundtrip_all_combinations() {
+        let orig_stoll = DoublingSettings {
+            racking: DoublingRacking::Auto1,
+            multiple: DoublingMultiple::Auto,
+            center_out: false,
+            shift: 0,
+        };
+        assert_eq!(orig_stoll.encode_to_stitch_count(), 13);
+        assert!(DoublingSettings::default().center_out);
+        assert_eq!(DoublingSettings::default().encode_to_stitch_count(), 20);
+        assert_eq!(DoublingSettings::decode_from_stitch_count(13), orig_stoll);
+        assert_eq!(DoublingSettings::decode_from_stitch_count(1), orig_stoll);
+        assert_eq!(DoublingSettings::decode_from_stitch_count(0), orig_stoll);
+        assert_eq!(DoublingSettings::decode_from_stitch_count(9), orig_stoll);
+        assert_eq!(DoublingSettings::decode_from_stitch_count(178), orig_stoll);
+
+        let mut seen = std::collections::HashSet::new();
+        for &racking in &[
+            DoublingRacking::Auto1,
+            DoublingRacking::Jacquard2,
+            DoublingRacking::Jacquard3,
+        ] {
+            for &multiple in &[
+                DoublingMultiple::Auto,
+                DoublingMultiple::Odd,
+                DoublingMultiple::Even,
+                DoublingMultiple::Mult3,
+            ] {
+                for &center_out in &[false, true] {
+                    for shift in -3i8..=3i8 {
+                        let s = DoublingSettings {
+                            racking,
+                            multiple,
+                            center_out,
+                            shift,
+                        };
+                        let code = s.encode_to_stitch_count();
+                        assert!((10..=177).contains(&code), "code out of range: {code}");
+                        assert!(seen.insert(code), "duplicate code {code} for {s:?}");
+                        assert_eq!(DoublingSettings::decode_from_stitch_count(code), s);
+                    }
+                }
+            }
+        }
+        assert_eq!(seen.len(), 3 * 4 * 2 * 7);
+    }
+
+    #[test]
+    fn doubling_margins_pack_unpack_and_swap_roundtrip() {
+        assert_eq!(DoublingSettings::pack_margins(0, 0), 0);
+        assert_eq!(DoublingSettings::unpack_margins(0), (0, 0));
+        assert_eq!(DoublingSettings::swap_margins(0), 0);
+
+        let p = DoublingSettings::pack_margins(10, 14);
+        assert!(p > 0);
+        assert_eq!(DoublingSettings::unpack_margins(p), (10, 14));
+        assert_eq!(
+            DoublingSettings::unpack_margins(DoublingSettings::swap_margins(p)),
+            (14, 10)
+        );
+
+        let max_p = DoublingSettings::pack_margins(32767, 32767);
+        assert!(max_p > 0);
+        assert_eq!(DoublingSettings::unpack_margins(max_p), (32767, 32767));
+
+        let clamped = DoublingSettings::pack_margins(-5, 99999);
+        assert_eq!(DoublingSettings::unpack_margins(clamped), (0, 32767));
+        assert!(!DoublingSettings::unpack_seq_flag(clamped));
+
+        let seq_only = DoublingSettings::pack_margins_and_seq(0, 0, true);
+        assert_eq!(seq_only, DoublingSettings::SEQ_RIGHT_THEN_LEFT_BIT);
+        assert!(seq_only > 0);
+        assert_eq!(DoublingSettings::unpack_margins(seq_only), (0, 0));
+        assert!(DoublingSettings::unpack_seq_flag(seq_only));
+
+        let seq_m = DoublingSettings::pack_margins_and_seq(8, 12, true);
+        assert_eq!(DoublingSettings::unpack_margins(seq_m), (8, 12));
+        assert!(DoublingSettings::unpack_seq_flag(seq_m));
+        let swapped = DoublingSettings::swap_margins(seq_m);
+        assert_eq!(DoublingSettings::unpack_margins(swapped), (12, 8));
+        assert!(DoublingSettings::unpack_seq_flag(swapped));
+    }
 }

@@ -1,21 +1,20 @@
-use egui::{
-    Color32, CornerRadius, FontFamily, FontId, Margin, Rect, Shadow, Stroke, Style, TextStyle,
-    Ui, Vec2, Visuals,
+﻿use egui::{
+    pos2, Color32, CornerRadius, FontFamily, FontId, Margin, Rect, Sense, Shadow, Stroke, Style,
+    TextStyle, Ui, Vec2, Visuals,
 };
 
 /// Modern Light Studio color palette (clean crisp light studio, 1px subtle borders, slate text).
 pub mod colors {
     use egui::Color32;
 
-      /// Window shell background (`#DDE6F2` — ferah buz mavisi-gri zemin)
-    pub const CHROME_BG: Color32 = Color32::from_rgb(0xE4, 0xEB, 0xEA);
-    /// Elevated card / menu bar background (`#F2F6FC` — açık buz mavisi kart)
-    pub const CARD_BG: Color32 = Color32::from_rgb(0xF6, 0xF9, 0xF8);
-    /// Menu bar background (`#E8EFF9` — üst menü şeridi)
-    pub const MENU_BG: Color32 = Color32::from_rgb(0xDC, 0xE7, 0xE6);
-    /// Editable input / cell background (`#FFFFFF` — net beyaz hücre)
-    pub const INPUT_BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
-
+    /// Window shell background (`#EAEEF4` — soft eye-friendly slate)
+    pub const CHROME_BG: Color32 = Color32::from_rgb(0xEA, 0xEE, 0xF4);
+    /// Elevated card / menu bar background (`#F7F8FB` — soft off-white)
+    pub const CARD_BG: Color32 = Color32::from_rgb(0xF7, 0xF8, 0xFB);
+    /// Menu bar background (`#F7F8FB`)
+    pub const MENU_BG: Color32 = Color32::from_rgb(0xF7, 0xF8, 0xFB);
+    /// Editable input / cell background (`#FAFBFE` — soft near-white)
+    pub const INPUT_BG: Color32 = Color32::from_rgb(0xFA, 0xFB, 0xFE);
     /// Disabled input / panel sunken background (`#EBEEF4`)
     pub const INPUT_DISABLED_BG: Color32 = Color32::from_rgb(0xEB, 0xEE, 0xF4);
     /// Read-only / greyed grid cell background (`#D4D8E0`)
@@ -40,8 +39,8 @@ pub mod colors {
     pub const GRAPH_GRID: Color32 = Color32::from_rgb(0xA0, 0xB8, 0xD0);
 
     /// Crisp 1px Studio borders
-    pub const BORDER_DARK: Color32 = Color32::from_rgb(0xB9, 0xCB, 0xC9);
-    pub const BORDER_MID: Color32 = Color32::from_rgb(0xCF, 0xDC, 0xDA);
+    pub const BORDER_DARK: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
+    pub const BORDER_MID: Color32 = Color32::from_rgb(0xDC, 0xE2, 0xEC);
     pub const BORDER_LIGHT: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
     pub const BORDER_BLACK: Color32 = Color32::from_rgb(0xDC, 0xE2, 0xEC);
     #[allow(dead_code)]
@@ -49,17 +48,17 @@ pub mod colors {
     pub const BORDER_3D_LO: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
 
     /// Primary blue & hover accents
-    pub const WIN_BLUE: Color32 = Color32::from_rgb(0x0F, 0x76, 0x6E);
-    pub const WIN_BLUE_FILL: Color32 = Color32::from_rgb(0xBF, 0xE6, 0xDF);
-    pub const WIN_BLUE_HOVER: Color32 = Color32::from_rgb(0xE6, 0xF6, 0xF3);
-    pub const CELL_FOCUS_BLUE: Color32 = Color32::from_rgb(0x0F, 0x76, 0x6E);
-    pub const ROW_SELECT_TINT: Color32 = Color32::from_rgb(0xD3, 0xEF, 0xE9);
+    pub const WIN_BLUE: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
+    pub const WIN_BLUE_FILL: Color32 = Color32::from_rgb(0xC7, 0xDF, 0xFD);
+    pub const WIN_BLUE_HOVER: Color32 = Color32::from_rgb(0xEF, 0xF6, 0xFF);
+    pub const CELL_FOCUS_BLUE: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
+    pub const ROW_SELECT_TINT: Color32 = Color32::from_rgb(0xDB, 0xEA, 0xFE);
 
     /// Text colors
     pub const TEXT_BLACK: Color32 = Color32::from_rgb(0x1E, 0x29, 0x3B);
     pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x64, 0x74, 0x8B);
     pub const TEXT_DISABLED: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
-    pub const CURVE_GLYPH_BLUE: Color32 = Color32::from_rgb(0x0F, 0x76, 0x6E);
+    pub const CURVE_GLYPH_BLUE: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
     pub const STATUS_ERR_RED: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
     pub const STATUS_OK_GREEN: Color32 = Color32::from_rgb(0x16, 0xA3, 0x4A);
     pub const ACCENT_AMBER_BG: Color32 = Color32::from_rgb(0xFE, 0xF3, 0xC7);
@@ -136,6 +135,16 @@ pub fn configure_fonts(ctx: &egui::Context) {
         fonts
             .families
             .insert(FontFamily::Name("Bold".into()), bold_chain);
+    } else {
+        // Fallback so `bold_font(...)` never panics when system bold TTFs are missing.
+        let fallback = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        fonts
+            .families
+            .insert(FontFamily::Name("Bold".into()), fallback);
     }
 
     // Bold-Italic family for UserSetFunction=1 (`Remayözleme` in screenshot 222001.png)
@@ -162,6 +171,17 @@ pub fn configure_fonts(ctx: &egui::Context) {
             FontFamily::Name("BoldItalic".into()),
             bi_chain,
         );
+    } else {
+        // Fallback so `bold_italic_font(...)` never panics when system italic TTFs are missing.
+        let fallback = fonts
+            .families
+            .get(&FontFamily::Name("Bold".into()))
+            .or_else(|| fonts.families.get(&FontFamily::Proportional))
+            .cloned()
+            .unwrap_or_default();
+        fonts
+            .families
+            .insert(FontFamily::Name("BoldItalic".into()), fallback);
     }
 
     // Monospace fallback
@@ -327,9 +347,9 @@ pub fn apply_win32_theme(ctx: &egui::Context) {
 
     let mut style = Style::default();
     style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(5.0, 3.0);
+    style.spacing.item_spacing = Vec2::new(6.0, 4.0);
     style.spacing.window_margin = Margin::same(8);
-    style.spacing.button_padding = Vec2::new(7.0, 2.0);
+    style.spacing.button_padding = Vec2::new(8.0, 3.0);
     style.spacing.interact_size = Vec2::new(22.0, 20.0);
     style.spacing.combo_height = 240.0;
     style.spacing.scroll.bar_width = 10.0;
@@ -337,17 +357,15 @@ pub fn apply_win32_theme(ctx: &egui::Context) {
     style.spacing.scroll.foreground_color = false;
 
     style.text_styles = [
-        (TextStyle::Small, FontId::new(10.0, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(10.5, FontFamily::Proportional)),
         (TextStyle::Body, FontId::new(11.5, FontFamily::Proportional)),
         (TextStyle::Button, FontId::new(11.5, FontFamily::Proportional)),
-        (TextStyle::Heading, FontId::new(13.0, FontFamily::Proportional)),
+        (TextStyle::Heading, FontId::new(14.5, FontFamily::Proportional)),
         (TextStyle::Monospace, FontId::new(11.5, FontFamily::Monospace)),
     ]
     .into();
 
     ctx.set_style(style);
-    // Tüm yazı ve elemanları birlikte küçültür (1.0 = eski boyut).
-    ctx.set_zoom_factor(0.92);
 }
 
 pub fn bold_font(size: f32) -> FontId {
@@ -833,8 +851,8 @@ pub fn win32_numeric_text_edit(
             output.state.store(ui.ctx(), resp.id);
         }
 
-        let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let esc = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let enter = (resp.has_focus() || resp.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let esc = (resp.has_focus() || resp.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape));
         if esc {
             ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
             resp.surrender_focus();
@@ -855,8 +873,324 @@ pub fn win32_numeric_text_edit(
     committed
 }
 
+/// Result of interacting with a Windows-style NumericUpDown SpinBox (`win32_spinbox_text_edit`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpinEditAction {
+    None,
+    Commit(String),
+    Step(i32),
+}
+
+/// Classic Windows NumericUpDown (SpinBox): editable numeric box with stacked ▲ / ▼ buttons
+/// flush on the right edge, direct typing (Enter/blur commits), and mouse-wheel stepping.
+pub fn win32_spinbox_text_edit(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    display_value: String,
+    width: f32,
+    enabled: bool,
+    can_inc: bool,
+    can_dec: bool,
+) -> SpinEditAction {
+    let mem_id = ui.make_persistent_id(id_salt);
+    let arrow_w = 15.0_f32;
+    let total_h = 21.0_f32;
+    let total_w = width.max(44.0);
+    let text_w = (total_w - arrow_w - 8.0).max(18.0);
+    let classic = is_classic_theme();
+    let frame_bg = if enabled {
+        colors::INPUT_BG
+    } else if classic {
+        Color32::from_rgb(0xE6, 0xE6, 0xE6)
+    } else {
+        colors::INPUT_DISABLED_BG
+    };
+    let border_col = if enabled {
+        if classic {
+            Color32::from_rgb(0x7A, 0x7A, 0x7A)
+        } else {
+            colors::BORDER_DARK
+        }
+    } else {
+        colors::BORDER_MID
+    };
+    let corner = ui_radius(3);
+
+    let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, total_h), Sense::hover());
+    ui.painter()
+        .rect(outer_rect, corner, frame_bg, Stroke::new(1.0_f32, border_col), egui::StrokeKind::Inside);
+
+    let edit_rect = Rect::from_min_max(
+        pos2(outer_rect.left() + 4.0, outer_rect.top() + 2.0),
+        pos2(outer_rect.right() - arrow_w - 3.0, outer_rect.bottom() - 2.0),
+    );
+    let mid_y = outer_rect.center().y;
+    let btn_left = outer_rect.right() - arrow_w;
+    let up_rect = Rect::from_min_max(
+        pos2(btn_left, outer_rect.top() + 1.0),
+        pos2(outer_rect.right() - 1.0, mid_y),
+    );
+    let dn_rect = Rect::from_min_max(
+        pos2(btn_left, mid_y),
+        pos2(outer_rect.right() - 1.0, outer_rect.bottom() - 1.0),
+    );
+
+    let mut action = SpinEditAction::None;
+
+    if !enabled {
+        ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+        ui.painter().text(
+            pos2(edit_rect.right(), edit_rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            display_value,
+            regular_font(11.0),
+            colors::TEXT_DISABLED,
+        );
+    } else {
+        let mut mem = ui
+            .ctx()
+            .data_mut(|d| d.get_temp::<NumericEditMem>(mem_id))
+            .unwrap_or_else(|| NumericEditMem {
+                buf: display_value.clone(),
+                pristine: true,
+            });
+        let prev_buf = mem.buf.clone();
+
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(edit_rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let had_focus = ui.ctx().memory(|m| m.has_focus(mem_id.with("te")));
+        let te = egui::TextEdit::singleline(&mut mem.buf)
+            .id(mem_id.with("te"))
+            .font(regular_font(11.0))
+            .horizontal_align(egui::Align::RIGHT)
+            .frame(false)
+            .desired_width(text_w);
+        let mut output = te.show(&mut child);
+        let resp = output.response;
+        if resp.gained_focus() {
+            mem.pristine = true;
+            let len = mem.buf.chars().count();
+            output.state.cursor.set_char_range(Some(
+                egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(len),
+                ),
+            ));
+            output.state.clone().store(ui.ctx(), resp.id);
+        } else if resp.has_focus()
+            && ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowLeft)
+                    || i.key_pressed(egui::Key::ArrowRight)
+                    || i.key_pressed(egui::Key::Home)
+                    || i.key_pressed(egui::Key::End)
+                    || i.key_pressed(egui::Key::Backspace)
+                    || i.key_pressed(egui::Key::Delete)
+            })
+        {
+            mem.pristine = false;
+        }
+        if apply_pristine_zero_guard(&prev_buf, &mut mem.buf, &mut mem.pristine) {
+            let len = mem.buf.chars().count();
+            output.state.cursor.set_char_range(Some(
+                egui::text::CCursorRange::one(egui::text::CCursor::new(len)),
+            ));
+            output.state.store(ui.ctx(), resp.id);
+        }
+
+        let key_up = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowUp));
+        let key_dn = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowDown));
+        let enter = (had_focus || resp.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let esc = (had_focus || resp.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape));
+
+        if esc {
+            ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+            resp.surrender_focus();
+        } else if key_up && can_inc {
+            ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+            action = SpinEditAction::Step(1);
+        } else if key_dn && can_dec {
+            ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+            action = SpinEditAction::Step(-1);
+        } else if enter || resp.lost_focus() {
+            if mem.buf != display_value {
+                action = SpinEditAction::Commit(mem.buf.clone());
+            }
+            ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+            if enter {
+                resp.surrender_focus();
+            }
+        } else if resp.has_focus() {
+            ui.ctx().data_mut(|d| d.insert_temp(mem_id, mem));
+        } else {
+            ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+        }
+    }
+
+    // Paint divider and stacked ▲ / ▼ spinner buttons
+    let painter = ui.painter();
+    let sep_col = if classic {
+        Color32::from_rgb(0xB8, 0xB8, 0xB8)
+    } else {
+        colors::BORDER_MID
+    };
+    let base_btn_bg = if classic {
+        Color32::from_rgb(0xF0, 0xF0, 0xF0)
+    } else {
+        Color32::from_rgb(0xF4, 0xF5, 0xF7)
+    };
+    let hov_btn_bg = Color32::from_rgb(0xE0, 0xEC, 0xF8);
+    let act_btn_bg = Color32::from_rgb(0xC8, 0xDE, 0xF5);
+
+    let up_resp = ui.interact(up_rect, mem_id.with("up"), Sense::click());
+    let dn_resp = ui.interact(dn_rect, mem_id.with("dn"), Sense::click());
+
+    let up_fill = if enabled && can_inc {
+        if up_resp.is_pointer_button_down_on() {
+            act_btn_bg
+        } else if up_resp.hovered() {
+            hov_btn_bg
+        } else {
+            base_btn_bg
+        }
+    } else {
+        Color32::from_rgb(0xEA, 0xEA, 0xEA)
+    };
+    let dn_fill = if enabled && can_dec {
+        if dn_resp.is_pointer_button_down_on() {
+            act_btn_bg
+        } else if dn_resp.hovered() {
+            hov_btn_bg
+        } else {
+            base_btn_bg
+        }
+    } else {
+        Color32::from_rgb(0xEA, 0xEA, 0xEA)
+    };
+
+    painter.rect_filled(up_rect, CornerRadius::ZERO, up_fill);
+    painter.rect_filled(dn_rect, CornerRadius::ZERO, dn_fill);
+    painter.line_segment(
+        [pos2(btn_left, outer_rect.top() + 1.0), pos2(btn_left, outer_rect.bottom() - 1.0)],
+        Stroke::new(1.0_f32, sep_col),
+    );
+    painter.line_segment(
+        [pos2(btn_left, mid_y), pos2(outer_rect.right() - 1.0, mid_y)],
+        Stroke::new(1.0_f32, sep_col),
+    );
+
+    // Draw crisp filled triangles (▲ / ▼)
+    let up_col = if enabled && can_inc {
+        colors::TEXT_BLACK
+    } else {
+        colors::TEXT_DISABLED
+    };
+    let dn_col = if enabled && can_dec {
+        colors::TEXT_BLACK
+    } else {
+        colors::TEXT_DISABLED
+    };
+    let uc = up_rect.center();
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(uc.x, uc.y - 2.0),
+            pos2(uc.x + 3.0, uc.y + 1.5),
+            pos2(uc.x - 3.0, uc.y + 1.5),
+        ],
+        up_col,
+        Stroke::NONE,
+    ));
+    let dc = dn_rect.center();
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(dc.x - 3.0, dc.y - 1.5),
+            pos2(dc.x + 3.0, dc.y - 1.5),
+            pos2(dc.x, dc.y + 2.0),
+        ],
+        dn_col,
+        Stroke::NONE,
+    ));
+
+    if enabled {
+        if up_resp.clicked() && can_inc {
+            ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+            action = SpinEditAction::Step(1);
+        } else if dn_resp.clicked() && can_dec {
+            ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+            action = SpinEditAction::Step(-1);
+        } else if ui.rect_contains_pointer(outer_rect)
+            && !ui.memory(|m| m.any_popup_open())
+        {
+            let sy = ui.input(|i| i.raw_scroll_delta.y);
+            if sy > 0.0 && can_inc {
+                ui.input_mut(|i| {
+                    i.raw_scroll_delta.y = 0.0;
+                    i.smooth_scroll_delta.y = 0.0;
+                });
+                ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+                action = SpinEditAction::Step(1);
+            } else if sy < 0.0 && can_dec {
+                ui.input_mut(|i| {
+                    i.raw_scroll_delta.y = 0.0;
+                    i.smooth_scroll_delta.y = 0.0;
+                });
+                ui.ctx().data_mut(|d| d.remove::<NumericEditMem>(mem_id));
+                action = SpinEditAction::Step(-1);
+            }
+        }
+    }
+
+    action
+}
+
 /// Classic Win32 floating/modal window with a crisp 26px `#FFFFFF` titlebar,
 /// optional mini Stoll icon, left-aligned regular black title text, and hover-red `×` close button.
+/// Returns the persisted top-left position for a `.title_bar(false).movable(false)` modal window
+/// so it can only be dragged by its custom titlebar (never accidentally by its body).
+pub fn modal_window_pos(
+    ctx: &egui::Context,
+    win_id: egui::Id,
+    default_pos: egui::Pos2,
+) -> egui::Pos2 {
+    ctx.data(|d| d.get_temp::<egui::Pos2>(win_id.with("tb_pos")))
+        .unwrap_or(default_pos)
+}
+
+/// Enables dragging of a `.title_bar(false).movable(false)` modal window strictly via `bar_rect`
+/// (excluding `close_rect`).
+pub fn handle_titlebar_drag(
+    ui: &Ui,
+    win_id: egui::Id,
+    bar_rect: Rect,
+    close_rect: Rect,
+    default_pos: egui::Pos2,
+) {
+    let drag_rect = Rect::from_min_max(
+        bar_rect.min,
+        pos2(close_rect.left().max(bar_rect.left()), bar_rect.max.y),
+    );
+    let drag_resp = ui.interact(drag_rect, win_id.with("tb_drag"), Sense::drag());
+    if drag_resp.dragged() {
+        let delta = drag_resp.drag_delta();
+        if delta != Vec2::ZERO {
+            let pos_id = win_id.with("tb_pos");
+            let cur = ui
+                .ctx()
+                .data(|d| d.get_temp::<egui::Pos2>(pos_id))
+                .unwrap_or(default_pos);
+            let sr = ui.ctx().screen_rect();
+            let next = pos2(
+                (cur.x + delta.x).clamp(sr.left() - 80.0, (sr.right() - 80.0).max(sr.left())),
+                (cur.y + delta.y).clamp(sr.top(), (sr.bottom() - 32.0).max(sr.top())),
+            );
+            ui.ctx().data_mut(|d| d.insert_temp(pos_id, next));
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
 pub fn win32_window(
     ctx: &egui::Context,
     id: egui::Id,
@@ -870,10 +1204,19 @@ pub fn win32_window(
     if !*open {
         return;
     }
+    let approx = default_size.unwrap_or(Vec2::new(360.0, 260.0));
+    let sr = ctx.screen_rect();
+    let def_pos = pos2(
+        (sr.center().x - approx.x * 0.5).max(sr.left()),
+        (sr.center().y - approx.y * 0.5).max(sr.top()),
+    );
+    let cur_pos = modal_window_pos(ctx, id, def_pos);
     let mut win = egui::Window::new(title)
         .id(id)
         .title_bar(false)
         .collapsible(false)
+        .movable(false)
+        .current_pos(cur_pos)
         .resizable(resizable)
         .frame(
             egui::Frame::NONE
@@ -954,6 +1297,7 @@ pub fn win32_window(
         if close_resp.clicked() {
             close_clicked = true;
         }
+        handle_titlebar_drag(ui, id, bar_rect, close_rect, def_pos);
 
         // Clipped title text
         let title_clip = Rect::from_min_max(

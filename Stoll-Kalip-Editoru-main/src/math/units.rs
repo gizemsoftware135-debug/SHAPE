@@ -406,7 +406,24 @@ pub fn apply_default_stufung_for_guidelines(
 
 /// Variant taking an explicit preferred `En Basamak` magnitude (`>= 1`).
 pub fn apply_default_stufung_with_step(line: &mut LineSegment, preferred_step_x: i32) {
-    if line.is_curve() || line.rows <= 0 || line.stitches == 0 || line.step_factor > 1 {
+    apply_stufung_for_directives(line, preferred_step_x, 1, false);
+}
+
+/// Exact Stoll `Yönergeler` (`Reglan` / `Artırma` / `Boy`) stufung computation for a straight
+/// diagonal shaping line (`rows > 0 && stitches != 0`).
+/// When `force_recalc` is true (e.g. after editing `Boy` or `En` in the grid), recomputes
+/// `step_y / step_x / step_factor / rest_y / rest_x` fresh from the active directives, matching
+/// Stoll's original Shape Editor 1:1.
+pub fn apply_stufung_for_directives(
+    line: &mut LineSegment,
+    preferred_step_x: i32,
+    boy_multiple: i32,
+    force_recalc: bool,
+) {
+    if line.is_curve() || line.rows <= 0 || line.stitches == 0 {
+        return;
+    }
+    if !force_recalc && line.step_factor > 1 {
         return;
     }
     let is_multistage = line.function == LineFunction::NarrowingMulti
@@ -426,20 +443,19 @@ pub fn apply_default_stufung_with_step(line: &mut LineSegment, preferred_step_x:
     ) {
         return;
     }
-    let step_mag = if preferred_step_x > 0 {
-        preferred_step_x
-    } else {
-        1
-    };
+    let step_mag = preferred_step_x.max(1);
     if line.stitches.abs() >= step_mag {
         let factor = line.stitches.abs() / step_mag;
+        let in_sy = if boy_multiple > 1 { boy_multiple } else { 0 };
         // Do not split a line if `step_y` would become 0 while `rows > 0` (e.g. 1-row Reglan)
         if factor > 1 && line.rows < factor {
             calculate_and_set_stufung(line, 0, 0);
             return;
         }
         let sx = if line.stitches < 0 { -step_mag } else { step_mag };
-        calculate_and_set_stufung(line, sx, 0);
+        calculate_and_set_stufung(line, sx, in_sy);
+    } else {
+        calculate_and_set_stufung(line, 0, 0);
     }
 }
 

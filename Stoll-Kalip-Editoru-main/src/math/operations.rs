@@ -1,5 +1,5 @@
 use crate::math::curves::{
-    apply_curve_to_line, detect_curve_formula_from_steps, generate_curve_steps,
+    apply_curve_to_line, detect_curve_formula_from_steps, generate_curve_steps_with_row_multiple,
     mirror_curve_steps_single_system, resolve_curve_module_widths, CourseParityMode, CurveGenParams,
     CurveStepDrive,
 };
@@ -328,9 +328,72 @@ pub fn refresh_line_point_tag_ids(
 /// Adopt ("Standart özellikler -> devir al") knitting properties (`[Ausblenden]`, `[Mindern]`,
 /// `[Zunehmen]`, `[Abketteln]`, `[Punkt]`) from a standard preset `[Kante]` into a target line segment.
 /// Preserves the target line's own geometry (`Breite`, `Höhe`, `NadelZahl`, `Reihen`, `Stufung*`, `Curve`).
+/// Synchronize every `[KurvenLinie]` step's `fade_out_width` (`AusblendenBreite`) inside `line.curve`
+/// to match the active `[Ausblenden]` width so M1plus applies pasted/cleared edge knitting on curved lines too.
+pub fn sync_curve_fade_out_width(line: &mut LineSegment) {
+    let w = line
+        .fade_out
+        .as_ref()
+        .and_then(|fo| {
+            if fo.no_auto_fade_out {
+                return Some(0);
+            }
+            if (0..=12).contains(&fo.for_all_structures) {
+                if let Some(m) = fo
+                    .modules
+                    .iter()
+                    .find(|m| m.module_art_id == fo.for_all_structures as i32)
+                {
+                    return Some(m.width.max(0));
+                }
+            }
+            fo.modules
+                .iter()
+                .find(|m| m.module_art_id == 0)
+                .or_else(|| fo.modules.iter().find(|m| m.module_art_id >= 0 && m.width > 0))
+                .or_else(|| fo.modules.iter().find(|m| m.width > 0))
+                .or_else(|| fo.modules.first())
+                .map(|m| m.width.max(0))
+        })
+        .unwrap_or(0);
+    if let Some(ref mut curve) = line.curve {
+        for step in &mut curve.steps {
+            step.fade_out_width = w;
+        }
+        if let Some(ref mut meta) = line.curve_meta {
+            meta.steps_hash = crate::model::compute_curve_steps_hash(&curve.steps);
+        }
+    }
+}
+
 pub fn apply_standard_preset_to_line(target: &mut LineSegment, preset: &LineSegment) {
+    let preset_is_doubling = is_doubling_line(preset);
+    let preserve_doubling = target.function == LineFunction::NarrowingMulti && !preset_is_doubling;
+    let preserved_dbl_ox = if preserve_doubling && can_use_doubling_margins(target) {
+        target
+            .fade_out
+            .as_ref()
+            .map(|f| f.offset_x)
+            .filter(|&ox| ox > 0)
+    } else {
+        None
+    };
+    if target.function == LineFunction::Narrowing && preset_is_doubling {
+        target.function = LineFunction::NarrowingMulti;
+        target.user_set_function = true;
+    }
     target.fade_out = preset.fade_out.clone();
-    target.narrowing = preset.narrowing.clone();
+    if let Some(ox) = preserved_dbl_ox {
+        target
+            .fade_out
+            .get_or_insert_with(crate::model::FadeOutProps::default)
+            .offset_x = ox;
+    } else if !preset_is_doubling && !preserve_doubling {
+        clear_doubling_margins_if_synthetic(target);
+    }
+    if !preserve_doubling {
+        target.narrowing = preset.narrowing.clone();
+    }
     target.widening = preset.widening.clone();
     target.binding_off = preset.binding_off.clone();
     if !preset.points.is_empty() {
@@ -348,24 +411,40 @@ pub fn apply_standard_preset_to_line(target: &mut LineSegment, preset: &LineSegm
     target.ml_np_back_index = preset.ml_np_back_index;
     target.ml_width = preset.ml_width;
     target.change_attrib = preset.change_attrib;
-    target.default_used = preset.index;
-    if target.comment.is_empty() && !preset.comment.is_empty() {
-        target.comment = preset.comment.clone();
-    }
+    // Stoll `DefaultUsed` is `M3E_DefaultUsed` enum (0 in 100% of real Stoll `.shp` kantes),
+    // NOT the standard preset number (writing 2/3 violates the enum).
+    target.default_used = 0;
+    let (dst_vis, _, _) = extract_np_names(&target.comment);
+    let (src_vis, src_f_np, src_b_np) = extract_np_names(&preset.comment);
+    let final_vis = if dst_vis.is_empty() { &src_vis } else { &dst_vis };
+    target.comment = compose_comment_with_np_names(final_vis, &src_f_np, &src_b_np);
 
     if target.fade_out.is_some() {
         target.ensure_child_slot(KanteChildSlot::FadeOut);
+    } else {
+        target.child_order.retain(|s| !matches!(s, KanteChildSlot::FadeOut));
     }
+    sync_curve_fade_out_width(target);
     if target.narrowing.is_some() {
         target.ensure_child_slot(KanteChildSlot::Narrowing);
+    } else {
+        target.child_order.retain(|s| !matches!(s, KanteChildSlot::Narrowing));
     }
     if target.widening.is_some() {
         target.ensure_child_slot(KanteChildSlot::Widening);
+    } else {
+        target.child_order.retain(|s| !matches!(s, KanteChildSlot::Widening));
     }
     if target.binding_off.is_some() {
         target.ensure_child_slot(KanteChildSlot::BindingOff);
+    } else {
+        target.child_order.retain(|s| !matches!(s, KanteChildSlot::BindingOff));
     }
-    for i in 0..target.points.len() {
+    let pt_len = target.points.len();
+    target
+        .child_order
+        .retain(|s| !matches!(s, KanteChildSlot::Point(idx) if *idx >= pt_len));
+    for i in 0..pt_len {
         target.ensure_child_slot(KanteChildSlot::Point(i));
     }
 
@@ -615,30 +694,96 @@ pub fn sync_mirrored_right_lines(doc: &mut FormDocument, elem_idx: usize) {
         return;
     }
 
+    // Ensure center V-neck points (`punkt_art_tag_id == 3`) already have a positive PunktTagId
+    // on Left so both Left and mirrored Right share the exact same ID.
+    let vneck_missing: Vec<(usize, usize)> = doc.elements[elem_idx]
+        .left_lines
+        .iter()
+        .enumerate()
+        .flat_map(|(i, l)| {
+            l.points
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.punkt_art_tag_id == 3 && p.punkt_tag_id <= 0)
+                .map(move |(j, _)| (i, j))
+        })
+        .collect();
+    if !vneck_missing.is_empty() {
+        let fresh_ids: Vec<i32> = (0..vneck_missing.len())
+            .map(|_| doc.next_point_tag_id())
+            .collect();
+        for ((li, pi), tid) in vneck_missing.into_iter().zip(fresh_ids) {
+            if let Some(pt) = doc.elements[elem_idx]
+                .left_lines
+                .get_mut(li)
+                .and_then(|l| l.points.get_mut(pi))
+            {
+                pt.punkt_tag_id = tid;
+            }
+        }
+    }
+
     let left_count = doc.elements[elem_idx].left_lines.len();
+    let mut used_line_tags: Vec<i32> = Vec::with_capacity(left_count);
     let mut new_tag_ids = Vec::with_capacity(left_count);
     for i in 0..left_count {
-        let existing_tag = doc.elements[elem_idx]
-            .right_lines
-            .get(i)
+        let left_guid = doc.elements[elem_idx].left_lines[i].guid_id.clone();
+        let matched_right = if !left_guid.is_empty() {
+            doc.elements[elem_idx]
+                .right_lines
+                .iter()
+                .find(|rl| rl.guid_id == left_guid)
+        } else {
+            doc.elements[elem_idx].right_lines.get(i)
+        };
+        let existing_tag = matched_right
             .map(|l| l.tag_id)
-            .filter(|&t| t > 0);
+            .filter(|t| *t > 0 && !used_line_tags.contains(t));
         let tag = existing_tag.unwrap_or_else(|| doc.next_line_tag_id());
+        used_line_tags.push(tag);
         new_tag_ids.push(tag);
     }
 
-    let mut line_pt_tag_ids: Vec<Vec<i32>> = Vec::with_capacity(doc.elements[elem_idx].left_lines.len());
+    let mut used_pt_tags: Vec<i32> = Vec::new();
+    let mut line_pt_tag_ids: Vec<Vec<i32>> =
+        Vec::with_capacity(doc.elements[elem_idx].left_lines.len());
     for i in 0..doc.elements[elem_idx].left_lines.len() {
+        let left_guid = doc.elements[elem_idx].left_lines[i].guid_id.clone();
         let p_cnt = doc.elements[elem_idx].left_lines[i].points.len();
         let mut ids = Vec::with_capacity(p_cnt);
         for j in 0..p_cnt {
-            let existing = doc.elements[elem_idx]
-                .right_lines
-                .get(i)
-                .and_then(|rl| rl.points.get(j))
+            let left_pt = doc.elements[elem_idx].left_lines[i].points[j].clone();
+            // Center V-neck bottom point (`PunktArtTagId == 3`) sits on the mirror axis:
+            // Stoll shares the exact same `PunktTagId` on Right and keeps Right `modules` empty
+            // so the center module is placed ONCE, not duplicated on top of itself.
+            if left_pt.punkt_art_tag_id == 3 {
+                used_pt_tags.push(left_pt.punkt_tag_id);
+                ids.push(left_pt.punkt_tag_id);
+                continue;
+            }
+            let matched_right = if !left_guid.is_empty() {
+                doc.elements[elem_idx]
+                    .right_lines
+                    .iter()
+                    .find(|rl| rl.guid_id == left_guid)
+            } else {
+                doc.elements[elem_idx].right_lines.get(i)
+            };
+            let existing = matched_right
+                .and_then(|rl| {
+                    rl.points
+                        .iter()
+                        .find(|p| {
+                            p.index == left_pt.index
+                                && p.punkt_art_tag_id == left_pt.punkt_art_tag_id
+                        })
+                        .or_else(|| rl.points.get(j))
+                })
                 .map(|p| p.punkt_tag_id)
-                .filter(|&t| t > 0);
-            ids.push(existing.unwrap_or_else(|| doc.next_point_tag_id()));
+                .filter(|t| *t > 0 && !used_pt_tags.contains(t));
+            let tid = existing.unwrap_or_else(|| doc.next_point_tag_id());
+            used_pt_tags.push(tid);
+            ids.push(tid);
         }
         line_pt_tag_ids.push(ids);
     }
@@ -674,29 +819,37 @@ pub fn sync_mirrored_right_lines(doc: &mut FormDocument, elem_idx: usize) {
             if let Some(&tid) = line_pt_tag_ids.get(i).and_then(|v| v.get(j)) {
                 pt.punkt_tag_id = tid;
             }
+            if pt.punkt_art_tag_id == 3 {
+                // Center V-neck bottom point module lives only on Left in mirrored Stoll shapes
+                pt.modules.clear();
+            }
             for off in &mut pt.offsets {
                 off.x = -off.x;
             }
         }
-        // Preserve per-side Normal (`punkt_art_tag_id == 0`) Başlama/Bitiş points when the
-        // existing right twin (`same guid_id`) intentionally differed from the left line
-        // (e.g. user enabled only `Sol çizgiler` or only `Sağ çizgiler` without un-mirroring).
-        if let Some(old_r) = el.right_lines.get(i) {
-            if !left.guid_id.is_empty() && old_r.guid_id == left.guid_id {
+        // Match existing right twin by stable `guid_id` (NOT positional index `i`, which shifts
+        // whenever rows are inserted/deleted above!) so right-side Normal Başlama/Bitiş points
+        // are preserved without deleting newly added points from Right.
+        if !left.guid_id.is_empty() && !r.points.iter().any(|p| p.punkt_art_tag_id == 3) {
+            if let Some(old_r) = el.right_lines.iter().find(|rl| rl.guid_id == left.guid_id) {
                 for slot in [0i32, 1i32] {
                     let old_r_pt = old_r
                         .points
                         .iter()
                         .find(|p| p.index == slot && p.punkt_art_tag_id == 0);
-                    let new_r_has_normal = r
-                        .points
-                        .iter()
-                        .any(|p| p.index == slot && p.punkt_art_tag_id == 0);
-                    if new_r_has_normal && old_r_pt.is_none() {
-                        r.points.retain(|p| !(p.index == slot && p.punkt_art_tag_id == 0));
-                    } else if !new_r_has_normal {
+                    let new_r_has_slot = r.points.iter().any(|p| p.index == slot);
+                    if !new_r_has_slot {
                         if let Some(kept) = old_r_pt {
-                            r.points.push(kept.clone());
+                            let mut kept_pt = kept.clone();
+                            // Ensure preserved right-only point does not collide with reused PunktTagId
+                            if kept_pt.punkt_tag_id <= 0
+                                || r.points.iter().any(|p| p.punkt_tag_id == kept_pt.punkt_tag_id)
+                            {
+                                kept_pt.punkt_tag_id = 0;
+                            }
+                            let idx_new = r.points.len();
+                            r.points.push(kept_pt);
+                            r.ensure_child_slot(KanteChildSlot::Point(idx_new));
                         }
                     }
                 }
@@ -707,6 +860,30 @@ pub fn sync_mirrored_right_lines(doc: &mut FormDocument, elem_idx: usize) {
     el.right_lines = mirrored_right;
     el.has_right_lines_section = !el.right_lines.is_empty();
     el.renumber_lines(LineSide::Right);
+    let need_pt_ids: Vec<(usize, usize)> = el
+        .right_lines
+        .iter()
+        .enumerate()
+        .flat_map(|(ri, rl)| {
+            rl.points
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.punkt_tag_id <= 0)
+                .map(move |(pi, _)| (ri, pi))
+        })
+        .collect();
+    if !need_pt_ids.is_empty() {
+        let ids: Vec<i32> = (0..need_pt_ids.len())
+            .map(|_| doc.next_point_tag_id())
+            .collect();
+        if let Some(el_mut) = doc.elements.get_mut(elem_idx) {
+            for ((ri, pi), tid) in need_pt_ids.into_iter().zip(ids) {
+                if let Some(pt) = el_mut.right_lines.get_mut(ri).and_then(|rl| rl.points.get_mut(pi)) {
+                    pt.punkt_tag_id = tid;
+                }
+            }
+        }
+    }
 
     // Also mirror standalone markers (`[PunkteLinks]` -> `[PunkteRechts]`), preserving/allocating unique PunktTagIds
     let left_pt_count = doc.elements[elem_idx].left_points.len();
@@ -749,27 +926,214 @@ pub fn sync_all_mirrored_elements(doc: &mut FormDocument) {
 
 /// Swap left and right sides of an asymmetric (`!el.mirrored`) element (`[ENG-05]`),
 /// mirroring horizontal deltas, curve steps, line point offsets, and standalone markers.
+/// True when `line` is a `Reglan M` / doubling line (`Funktion = 1` multi-step or `FairIsleStatus = 1`).
+pub fn is_doubling_line(line: &LineSegment) -> bool {
+    let is_nar = matches!(
+        line.function,
+        LineFunction::Narrowing | LineFunction::NarrowingMulti
+    );
+    if !is_nar {
+        return false;
+    }
+    line.function == LineFunction::NarrowingMulti
+        || line
+            .narrowing
+            .as_ref()
+            .is_some_and(|n| n.modules.iter().any(|m| m.fair_isle_status == 1))
+}
+
+fn line_course_spans(lines: &[LineSegment]) -> Vec<(i32, i32)> {
+    let mut y = 0i32;
+    lines
+        .iter()
+        .map(|l| {
+            let h = l.rows.max(0);
+            let span = (y, y + h);
+            y += h;
+            span
+        })
+        .collect()
+}
+
+/// True when a doubling line can safely read/write packed left/right exclusion margins in
+/// `fade_out.offset_x` (add-on coded lines `10..=177` with non-negative `offset_x`).
+/// Note: Stoll `.shp` files routinely populate `[Ausblenden]` with default `[ModuleArt]` entries
+/// on every line, so `f.modules` being non-empty is completely normal on `Funktion = 1` lines.
+pub fn can_use_doubling_margins(line: &LineSegment) -> bool {
+    is_doubling_line(line)
+        && line
+            .narrowing
+            .as_ref()
+            .is_some_and(|n| (10..=177).contains(&n.stitch_count))
+        && line.fade_out.as_ref().is_none_or(|f| f.offset_x >= 0)
+}
+
+/// Clear packed doubling margins from `fade_out.offset_x`; if `fade_out` was a synthetic empty
+/// section created solely for doubling margins, remove it completely so `.shp` stays clean.
+pub fn clear_doubling_margins_if_synthetic(line: &mut LineSegment) {
+    let dbl = is_doubling_line(line);
+    let remove_section = if let Some(ref mut fo) = line.fade_out {
+        if fo.is_synthetic_margin_only() {
+            fo.offset_x = 0;
+            true
+        } else if fo.offset_x > 0 && dbl {
+            fo.offset_x = 0;
+            false
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if remove_section {
+        line.fade_out = None;
+        line.child_order
+            .retain(|s| !matches!(s, KanteChildSlot::FadeOut));
+    }
+}
+
+/// Unconditionally clear doubling margins packed into `fade_out.offset_x` when transitioning a line
+/// away from `Reglan M` / doubling (where `function`/`fair_isle_status` may already be cleared).
+pub fn clear_doubling_margins_always(line: &mut LineSegment) {
+    let remove_section = if let Some(ref mut fo) = line.fade_out {
+        if fo.offset_x > 0 {
+            fo.offset_x = 0;
+        }
+        fo.is_synthetic_margin_only()
+    } else {
+        false
+    };
+    if remove_section {
+        line.fade_out = None;
+        line.child_order
+            .retain(|s| !matches!(s, KanteChildSlot::FadeOut));
+    }
+}
+
+fn flip_doubling_line_horiz(l: &mut LineSegment) {
+    if !is_doubling_line(l) {
+        return;
+    }
+    if can_use_doubling_margins(l) {
+        if let Some(ref mut fo) = l.fade_out {
+            if fo.offset_x > 0 {
+                fo.offset_x = crate::model::DoublingSettings::swap_margins(fo.offset_x);
+            }
+        }
+    }
+    if let Some(ref mut nr) = l.narrowing {
+        if (10..=177).contains(&nr.stitch_count) {
+            let mut s = crate::model::DoublingSettings::decode_from_stitch_count(nr.stitch_count);
+            if s.shift != 0 {
+                s.shift = -s.shift;
+                nr.stitch_count = s.encode_to_stitch_count();
+            }
+        }
+    }
+}
+
+/// Synchronize all 6 shared doubling settings (`stitch_count` = racking, multiple, spread evenly,
+/// shift; `fade_out.offset_x` = physical left/right exclusion margins) between paired left & right
+/// doubling lines so mirrored AND unmirrored elements never hold conflicting settings.
+pub fn sync_doubling_settings_for_line(
+    doc: &mut FormDocument,
+    elem_idx: usize,
+    edited_is_right: bool,
+    line_idx: usize,
+) {
+    let Some(el) = doc.elements.get_mut(elem_idx) else {
+        return;
+    };
+    let (src_side, dst_side) = if edited_is_right {
+        (&el.right_lines, &el.left_lines)
+    } else {
+        (&el.left_lines, &el.right_lines)
+    };
+    let Some(src_line) = src_side.get(line_idx) else {
+        return;
+    };
+    if !is_doubling_line(src_line) {
+        return;
+    }
+    let Some(src_sc) = src_line.narrowing.as_ref().map(|n| n.stitch_count) else {
+        return;
+    };
+    let src_can_margins = can_use_doubling_margins(src_line);
+    let src_ox = if src_can_margins {
+        src_line
+            .fade_out
+            .as_ref()
+            .map(|f| f.offset_x)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    let mut targets: Vec<usize> = Vec::new();
+    if el.mirrored {
+        if line_idx < dst_side.len() {
+            targets.push(line_idx);
+        }
+    } else {
+        let src_spans = line_course_spans(src_side);
+        let dst_spans = line_course_spans(dst_side);
+        let (sy0, sy1) = src_spans[line_idx];
+        for (j, dl) in dst_side.iter().enumerate() {
+            if !is_doubling_line(dl) {
+                continue;
+            }
+            let (dy0, dy1) = dst_spans[j];
+            let overlaps = if sy1 > sy0 && dy1 > dy0 {
+                sy0 < dy1 && dy0 < sy1
+            } else if sy1 == sy0 && dy1 > dy0 {
+                sy0 >= dy0 && sy0 < dy1
+            } else if dy1 == dy0 && sy1 > sy0 {
+                dy0 >= sy0 && dy0 < sy1
+            } else {
+                sy0 == dy0
+            };
+            if overlaps {
+                targets.push(j);
+            }
+        }
+    }
+
+    let dst_mut = if edited_is_right {
+        &mut el.left_lines
+    } else {
+        &mut el.right_lines
+    };
+    for j in targets {
+        if let Some(dl) = dst_mut.get_mut(j) {
+            if let Some(ref mut nr) = dl.narrowing {
+                nr.stitch_count = src_sc;
+            } else {
+                continue;
+            }
+            if src_can_margins {
+                if src_ox > 0 {
+                    if dl.fade_out.as_ref().is_none_or(|f| f.offset_x >= 0) {
+                        dl.fade_out
+                            .get_or_insert_with(crate::model::FadeOutProps::default)
+                            .offset_x = src_ox;
+                        dl.ensure_child_slot(KanteChildSlot::FadeOut);
+                    }
+                } else {
+                    clear_doubling_margins_if_synthetic(dl);
+                }
+            } else {
+                clear_doubling_margins_if_synthetic(dl);
+            }
+        }
+    }
+}
+
 pub fn swap_left_right(doc: &mut FormDocument, elem_idx: usize) -> bool {
     let Some(el) = doc.elements.get_mut(elem_idx) else {
         return false;
     };
-
-    // Ana kesimin orta eksenine göre X kaydırmasını karşı tarafa al (aynalı ve aynasız tüm elemanlar için)
-    el.offset_x_stitches_base = -el.offset_x_stitches_base;
-    el.offset_x_mm_base = -el.offset_x_mm_base;
-
     if el.mirrored {
-        doc.dirty = true;
-        return true;
-    }
-
-    let rem = el.distance_halves.rem_euclid(2);
-    if rem != 0 {
-        el.offset_x_stitches_base -= rem as f64;
-        if doc.header.density_x.abs() > 1e-9 {
-            let half_st_mm = 0.5 * doc.header.density_base_mm / doc.header.density_x;
-            el.offset_x_mm_base -= (rem as f64) * half_st_mm;
-        }
+        return false;
     }
 
     std::mem::swap(&mut el.left_lines, &mut el.right_lines);
@@ -781,6 +1145,7 @@ pub fn swap_left_right(doc: &mut FormDocument, elem_idx: usize) -> bool {
             l.width_mm = -l.width_mm;
             l.step_x = -l.step_x;
             l.rest_x = -l.rest_x;
+            flip_doubling_line_horiz(l);
             if let Some(ref mut c) = l.curve {
                 if l.single_system_curve && !c.steps.is_empty() {
                     c.steps = mirror_curve_steps_single_system(&c.steps, target_right_even);
@@ -826,6 +1191,210 @@ pub fn swap_left_right(doc: &mut FormDocument, elem_idx: usize) -> bool {
     true
 }
 
+fn sync_point_slots_in_child_order(line: &mut LineSegment) {
+    line.child_order
+        .retain(|s| !matches!(s, KanteChildSlot::Point(_)));
+    for i in 0..line.points.len() {
+        line.ensure_child_slot(KanteChildSlot::Point(i));
+    }
+}
+
+/// Swap left and right sides across the entire shape document (all elements).
+/// - For secondary elements (`elem_idx > 0`), negates `offset_x_*_base` (`Ana kesimin orta ekseni`)
+///   and `offset_x_mark_*`, while keeping `offset_x_*` (`Orta eksen` half-separation) unchanged so
+///   Left/Right halves mirror cleanly across `X = 0` instead of turning inside out.
+/// - For unmirrored elements (`!el.mirrored`), swaps left/right lines & markers and flips X.
+/// - For mirrored elements (`el.mirrored`), swaps left/right markers and line-attached points
+///   (flipping horizontal offsets) so asymmetric Start/End points mirror cleanly.
+pub fn swap_left_right_all(doc: &mut FormDocument) -> bool {
+    if doc.elements.is_empty() {
+        return false;
+    }
+    let count = doc.elements.len();
+    for elem_idx in 0..count {
+        if elem_idx > 0 {
+            let el = &mut doc.elements[elem_idx];
+            el.offset_x_stitches_base = -el.offset_x_stitches_base;
+            el.offset_x_mm_base = -el.offset_x_mm_base;
+            el.offset_x_mark_stitches = -el.offset_x_mark_stitches;
+            el.offset_x_mark_mm = -el.offset_x_mark_mm;
+        }
+        let mirrored = doc.elements[elem_idx].mirrored;
+        if !mirrored {
+            swap_left_right(doc, elem_idx);
+        } else {
+            let el = &mut doc.elements[elem_idx];
+            std::mem::swap(&mut el.left_points, &mut el.right_points);
+            for pt in el.left_points.iter_mut().chain(el.right_points.iter_mut()) {
+                for off in &mut pt.offsets {
+                    off.x = -off.x;
+                }
+            }
+            el.has_left_points_section = !el.left_points.is_empty();
+            el.has_right_points_section = !el.right_points.is_empty();
+            renumber_points(&mut el.left_points);
+            renumber_points(&mut el.right_points);
+
+            let pair_len = el.left_lines.len().min(el.right_lines.len());
+            for i in 0..pair_len {
+                std::mem::swap(&mut el.left_lines[i].points, &mut el.right_lines[i].points);
+                for pt in el.left_lines[i]
+                    .points
+                    .iter_mut()
+                    .chain(el.right_lines[i].points.iter_mut())
+                {
+                    for off in &mut pt.offsets {
+                        off.x = -off.x;
+                    }
+                }
+                sync_point_slots_in_child_order(&mut el.left_lines[i]);
+                sync_point_slots_in_child_order(&mut el.right_lines[i]);
+            }
+            for l in el.left_lines.iter_mut() {
+                flip_doubling_line_horiz(l);
+            }
+            for r in el.right_lines.iter_mut() {
+                flip_doubling_line_horiz(r);
+            }
+            if !el.right_lines.is_empty() {
+                for l in el.left_lines.iter_mut().skip(pair_len) {
+                    for pt in &mut l.points {
+                        for off in &mut pt.offsets {
+                            off.x = -off.x;
+                        }
+                    }
+                }
+                for r in el.right_lines.iter_mut().skip(pair_len) {
+                    for pt in &mut r.points {
+                        for off in &mut pt.offsets {
+                            off.x = -off.x;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    doc.dirty = true;
+    true
+}
+
+/// Insert a cloned secondary element into `doc`, assigning fresh line TagIDs, GUIDs,
+/// and point TagIDs. Refuses `BasicShape` (`art_tag_id == 1`).
+pub fn insert_cloned_element(doc: &mut FormDocument, mut el: ShapeElement) -> Option<usize> {
+    if el.element_type() == ElementType::BasicShape {
+        return None;
+    }
+    // Assign fresh IDs for left & right lines (preserving mirrored GUID pairing).
+    let pair_count = if el.mirrored {
+        el.left_lines.len().min(el.right_lines.len())
+    } else {
+        0
+    };
+    for i in 0..el.left_lines.len() {
+        let tid = doc.next_line_tag_id();
+        let guid = format!("{{{}}}", uuid::Uuid::new_v4().to_string().to_uppercase());
+        let pguid = format!("{{{}}}", uuid::Uuid::new_v4().to_string().to_uppercase());
+        let l_pt_ids: Vec<i32> = (0..el.left_lines[i].points.len())
+            .map(|_| doc.next_point_tag_id())
+            .collect();
+        let mut r_pt_ids: Vec<i32> = Vec::new();
+        if i < pair_count {
+            for rpt in &el.right_lines[i].points {
+                if rpt.punkt_art_tag_id == 3 {
+                    let shared = el.left_lines[i]
+                        .points
+                        .iter()
+                        .enumerate()
+                        .find(|(_, lpt)| lpt.punkt_art_tag_id == 3 && lpt.index == rpt.index)
+                        .or_else(|| {
+                            el.left_lines[i]
+                                .points
+                                .iter()
+                                .enumerate()
+                                .find(|(_, lpt)| lpt.punkt_art_tag_id == 3)
+                        })
+                        .map(|(li, _)| l_pt_ids[li])
+                        .unwrap_or_else(|| doc.next_point_tag_id());
+                    r_pt_ids.push(shared);
+                } else {
+                    r_pt_ids.push(doc.next_point_tag_id());
+                }
+            }
+        }
+        let r_tid = if i < pair_count {
+            Some(doc.next_line_tag_id())
+        } else {
+            None
+        };
+        let l = &mut el.left_lines[i];
+        l.tag_id = tid;
+        l.guid_id = guid.clone();
+        l.param_guid_id = pguid.clone();
+        for (pt, pt_id) in l.points.iter_mut().zip(l_pt_ids) {
+            pt.punkt_tag_id = pt_id;
+        }
+        if let Some(r_tid) = r_tid {
+            let r = &mut el.right_lines[i];
+            r.tag_id = r_tid;
+            r.guid_id = guid;
+            r.param_guid_id = pguid;
+            for (pt, pt_id) in r.points.iter_mut().zip(r_pt_ids) {
+                pt.punkt_tag_id = pt_id;
+                if pt.punkt_art_tag_id == 3 {
+                    pt.modules.clear();
+                }
+            }
+        }
+    }
+    for i in pair_count..el.right_lines.len() {
+        let tid = doc.next_line_tag_id();
+        let r = &mut el.right_lines[i];
+        r.tag_id = tid;
+        r.guid_id = format!("{{{}}}", uuid::Uuid::new_v4().to_string().to_uppercase());
+        r.param_guid_id = format!("{{{}}}", uuid::Uuid::new_v4().to_string().to_uppercase());
+        for pt in &mut r.points {
+            pt.punkt_tag_id = doc.next_point_tag_id();
+        }
+    }
+    for pt in el.left_points.iter_mut().chain(el.right_points.iter_mut()) {
+        pt.punkt_tag_id = doc.next_point_tag_id();
+    }
+
+    let new_idx = doc.elements.len();
+    el.index = (new_idx + 1) as i32;
+    el.raw.original_header = Some(format!("[Element] = {}", el.index));
+    el.has_left_lines_section = !el.left_lines.is_empty();
+    el.has_right_lines_section = !el.right_lines.is_empty();
+    el.has_left_points_section = !el.left_points.is_empty();
+    el.has_right_points_section = !el.right_points.is_empty();
+    el.renumber_lines(LineSide::Left);
+    el.renumber_lines(LineSide::Right);
+    renumber_points(&mut el.left_points);
+    renumber_points(&mut el.right_points);
+
+    doc.elements.push(el);
+    doc.renumber_elements();
+    doc.dirty = true;
+    Some(new_idx)
+}
+
+/// Duplicate a secondary element (`elem_idx > 0`, `!BasicShape`) with fresh IDs and a copy suffix.
+pub fn duplicate_element(doc: &mut FormDocument, elem_idx: usize) -> Option<usize> {
+    if elem_idx == 0 {
+        return None;
+    }
+    let mut cloned = doc.elements.get(elem_idx)?.clone();
+    if cloned.element_type() == ElementType::BasicShape {
+        return None;
+    }
+    if !cloned.name.trim().is_empty() {
+        let suffix = crate::i18n::tr_en(" (Kopya)", " (Copy)");
+        if !cloned.name.ends_with(suffix) {
+            cloned.name.push_str(suffix);
+        }
+    }
+    insert_cloned_element(doc, cloned)
+}
 
 /// Apply `Yönergeler` (`Reglan`, `Artırma`, `Boy`) to selected lines (`[ENG-08]`):
 /// - Non-curve lines (`row > 0`): calls `calculate_and_set_stufung` (preserving `N` and `R`) and sets `default_*` flags.
@@ -962,26 +1531,33 @@ pub fn apply_directives_to_lines(
                         } else {
                             directive_height.max(0)
                         };
-                        let steps = generate_curve_steps(&CurveGenParams {
-                            curve_form: eff_form,
-                            total_dx: line.stitches,
-                            total_dy: line.rows,
-                            step_x: if line.stitches < 0 {
-                                -step_mag
-                            } else {
-                                step_mag
+                        let row_multiple = valid_meta
+                            .as_ref()
+                            .map(|m| m.row_multiple.max(if m.even_courses { 2 } else { 1 }))
+                            .unwrap_or(1);
+                        let (steps, _) = generate_curve_steps_with_row_multiple(
+                            &CurveGenParams {
+                                curve_form: eff_form,
+                                total_dx: line.stitches,
+                                total_dy: line.rows,
+                                step_x: if line.stitches < 0 {
+                                    -step_mag
+                                } else {
+                                    step_mag
+                                },
+                                step_y: sy,
+                                narrowing_width: nw,
+                                widening_width: ww,
+                                fade_out_width: fw,
+                                parity_mode,
+                                step_drive: drive,
+                                reverse_j,
+                                min_step_height: min_h,
+                                j_depth,
+                                control_points: control_points.clone(),
                             },
-                            step_y: sy,
-                            narrowing_width: nw,
-                            widening_width: ww,
-                            fade_out_width: fw,
-                            parity_mode,
-                            step_drive: drive,
-                            reverse_j,
-                            min_step_height: min_h,
-                            j_depth,
-                            control_points: control_points.clone(),
-                        });
+                            row_multiple,
+                        );
                         let new_hash = crate::model::compute_curve_steps_hash(&steps);
                         let custom = reverse_j
                             || parity_mode != CourseParityMode::Any
@@ -1023,16 +1599,22 @@ pub fn apply_directives_to_lines(
 
             match line.function {
                 LineFunction::Narrowing | LineFunction::NarrowingMulti if line.stitches != 0 => {
-                    let sx = directive_narrowing.abs().max(1) * line.stitches.signum();
-                    let sy = if directive_height <= 1 { 0 } else { directive_height };
-                    calculate_and_set_stufung(line, sx, sy);
+                    crate::math::units::apply_stufung_for_directives(
+                        line,
+                        directive_narrowing,
+                        directive_height,
+                        true,
+                    );
                     line.default_narrowing = true;
                     modified += 1;
                 }
                 LineFunction::Widening if line.stitches != 0 => {
-                    let sx = directive_widening.abs().max(1) * line.stitches.signum();
-                    let sy = if directive_height <= 1 { 0 } else { directive_height };
-                    calculate_and_set_stufung(line, sx, sy);
+                    crate::math::units::apply_stufung_for_directives(
+                        line,
+                        directive_widening,
+                        directive_height,
+                        true,
+                    );
                     modified += 1;
                 }
                 _ if line.stitches == 0 && line.rows != 0 && directive_height > 0 => {
@@ -1463,7 +2045,13 @@ pub fn closing_line_index(el: &ShapeElement, side: LineSide) -> Option<usize> {
     if last.stitches == 0 {
         return None;
     }
-    if el.mirrored || el.right_lines.is_empty() {
+    if el.mirrored
+        || el.right_lines.is_empty()
+        || (el.element_type() == ElementType::BasicShape
+            && el.distance_halves > 0
+            && el.offset_x_stitches.abs() < 1e-6
+            && el.offset_x_mm.abs() < 1e-6)
+    {
         let sum_side: i32 = lines.iter().map(|l| l.stitches).sum();
         if sum_side == 0 {
             return Some(last_i);
@@ -1494,6 +2082,10 @@ fn closing_targets_for_side(
     let sum_others_mm: f64 = lines[..prefix_end].iter().map(|l| l.width_mm).sum();
     let independent_halves = el.mirrored
         || el.right_lines.is_empty()
+        || (el.element_type() == ElementType::BasicShape
+            && el.distance_halves > 0
+            && el.offset_x_stitches.abs() < 1e-6
+            && el.offset_x_mm.abs() < 1e-6)
         || matches!(
             el.element_type(),
             ElementType::Gore
@@ -1786,8 +2378,21 @@ pub fn ensure_all_closing_lines(doc: &mut FormDocument) -> bool {
         }
         let is_unmirrored_dual = !el.mirrored && !el.right_lines.is_empty();
         if is_unmirrored_dual {
-            let [first_side, _second_side] = unmirrored_sync_order(doc, elem_idx);
+            let [first_side, second_side] = unmirrored_sync_order(doc, elem_idx);
             if ensure_closing_line_for_side(doc, elem_idx, first_side) {
+                any_changed = true;
+            }
+            let el_ref = &doc.elements[elem_idx];
+            let independent_halves = matches!(el_ref.element_type(), ElementType::Hole)
+                || (el_ref.element_type() == ElementType::BasicShape
+                    && el_ref.distance_halves > 0
+                    && el_ref.offset_x_stitches.abs() < 1e-6
+                    && el_ref.offset_x_mm.abs() < 1e-6)
+                || (matches!(
+                    el_ref.element_type(),
+                    ElementType::Neckline | ElementType::Armhole
+                ) && (el_ref.offset_x_mm.abs() > 1e-4 || el_ref.offset_x_stitches.abs() > 1e-4));
+            if independent_halves && ensure_closing_line_for_side(doc, elem_idx, second_side) {
                 any_changed = true;
             }
         } else if ensure_closing_line_for_side(doc, elem_idx, LineSide::Left) {
@@ -1962,6 +2567,210 @@ pub fn apply_standard_widths_to_all(
     modified_count
 }
 
+/// Extract `(visible_comment, front_np_name, back_np_name)` from a `[Kante] Kommentar` string.
+///
+/// NP names are embedded using `[NPF:...]` and `[NPB:...]` tags so `.shp` remains 100%
+/// compatible with Stoll `formaccess.dll` and `vecformeditor.exe` without touching `formaccess.dll`.
+pub fn extract_np_names(comment: &str) -> (String, String, String) {
+    let mut visible = String::with_capacity(comment.len());
+    let mut front = String::new();
+    let mut back = String::new();
+    let mut rest = comment;
+    while !rest.is_empty() {
+        if let Some(pos) = rest.find("[NP") {
+            let after = &rest[pos..];
+            let prefix_len = if after.starts_with("[NPF:") {
+                Some((5usize, true))
+            } else if after.starts_with("[NPB:") {
+                Some((5usize, false))
+            } else {
+                None
+            };
+            if let Some((plen, is_front)) = prefix_len {
+                if let Some(end_rel) = after[plen..].find(']') {
+                    let candidate = &after[plen..plen + end_rel];
+                    if !candidate.contains('[') {
+                        visible.push_str(&rest[..pos]);
+                        let val = candidate.trim();
+                        if is_front {
+                            front = val.to_string();
+                        } else {
+                            back = val.to_string();
+                        }
+                        rest = &after[plen + end_rel + 1..];
+                        continue;
+                    }
+                }
+            }
+            visible.push_str(&rest[..pos + 3]);
+            rest = &rest[pos + 3..];
+        } else {
+            visible.push_str(rest);
+            break;
+        }
+    }
+    let visible_clean = visible.trim().to_string();
+    (visible_clean, front, back)
+}
+
+/// Transliterate Turkish characters (`çğıİöşü`) to ASCII equivalents for M1plus/CMS safety.
+pub fn transliterate_turkish_to_ascii(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            'ç' => out.push('c'),
+            'Ç' => out.push('C'),
+            'ğ' => out.push('g'),
+            'Ğ' => out.push('G'),
+            'ı' => out.push('i'),
+            'İ' => out.push('I'),
+            'ö' => out.push('o'),
+            'Ö' => out.push('O'),
+            'ş' => out.push('s'),
+            'Ş' => out.push('S'),
+            'ü' => out.push('u'),
+            'Ü' => out.push('U'),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn sanitize_np_name(raw: &str) -> String {
+    transliterate_turkish_to_ascii(raw)
+        .chars()
+        .filter(|&c| c != '[' && c != ']' && c != '\r' && c != '\n')
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(80)
+        .collect()
+}
+
+/// Sync updated front/back NP names across all lines in `doc` that share the exact same
+/// `(np_index > 0, np_value > 0)` pair, so M1plus (which creates one Stitch Length table
+/// row per `(np_index, np_value)`) never receives conflicting names from another line.
+/// Look up the first existing `(np_value, np_name)` already defined in `doc` for `np_index > 0`
+/// (preferring an entry that also has a non-empty name).
+pub fn lookup_np_definition_in_doc(doc: &FormDocument, np_index: i32) -> Option<(i32, String)> {
+    if np_index <= 0 {
+        return None;
+    }
+    let mut fallback: Option<(i32, String)> = None;
+    for el in &doc.elements {
+        for side_lines in [&el.left_lines, &el.right_lines] {
+            for line in side_lines {
+                let (_, f_nm, b_nm) = extract_np_names(&line.comment);
+                if line.ml_np_front_index == np_index && line.ml_np_front > 0 {
+                    if !f_nm.is_empty() {
+                        return Some((line.ml_np_front, f_nm));
+                    }
+                    if fallback.is_none() {
+                        fallback = Some((line.ml_np_front, f_nm));
+                    }
+                }
+                if line.ml_np_back_index == np_index && line.ml_np_back > 0 {
+                    if !b_nm.is_empty() {
+                        return Some((line.ml_np_back, b_nm));
+                    }
+                    if fallback.is_none() {
+                        fallback = Some((line.ml_np_back, b_nm));
+                    }
+                }
+            }
+        }
+    }
+    fallback
+}
+
+/// Synchronize both the NP stitch-length value (`np_value`) and custom name (`new_name`) across
+/// every line (all elements, left & right, front & back) that uses the same `np_index > 0`.
+/// Per-line `ml_width` (Genişlik) is preserved untouched.
+pub fn sync_np_name_across_matching_lines(
+    doc: &mut FormDocument,
+    np_index: i32,
+    np_value: i32,
+    new_name: &str,
+) {
+    if np_index <= 0 || np_value <= 0 {
+        return;
+    }
+    let clean = sanitize_np_name(new_name);
+    for el in &mut doc.elements {
+        for side_lines in [&mut el.left_lines, &mut el.right_lines] {
+            for line in side_lines.iter_mut() {
+                let match_f = line.ml_np_front_index == np_index;
+                let match_b = line.ml_np_back_index == np_index;
+                if !match_f && !match_b {
+                    continue;
+                }
+                let (vis, mut f_nm, mut b_nm) = extract_np_names(&line.comment);
+                let mut name_changed = false;
+                if match_f {
+                    line.ml_np_front = np_value;
+                    if f_nm != clean {
+                        f_nm = clean.clone();
+                        name_changed = true;
+                    }
+                }
+                if match_b {
+                    line.ml_np_back = np_value;
+                    if b_nm != clean {
+                        b_nm = clean.clone();
+                        name_changed = true;
+                    }
+                }
+                if name_changed {
+                    line.comment = compose_comment_with_np_names(&vis, &f_nm, &b_nm);
+                }
+            }
+        }
+    }
+}
+
+/// Compose a `[Kante] Kommentar` string from the user-visible comment and optional front/back NP names.
+pub fn compose_comment_with_np_names(
+    visible_comment: &str,
+    front_np_name: &str,
+    back_np_name: &str,
+) -> String {
+    let vis = visible_comment.trim();
+    let f = sanitize_np_name(front_np_name);
+    let b = sanitize_np_name(back_np_name);
+    let mut out = String::new();
+    if !vis.is_empty() {
+        out.push_str(vis);
+    }
+    if !f.is_empty() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str("[NPF:");
+        out.push_str(&f);
+        out.push(']');
+    }
+    if !b.is_empty() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str("[NPB:");
+        out.push_str(&b);
+        out.push(']');
+    }
+    out
+}
+
+/// Return the user-visible portion of `[Kante] Kommentar` with `[NPF:...]`/`[NPB:...]` tags hidden.
+pub fn visible_line_comment(comment: &str) -> String {
+    extract_np_names(comment).0
+}
+
+/// Update only the user-visible portion of `[Kante] Kommentar`, preserving any `[NPF:...]`/`[NPB:...]` tags.
+pub fn set_visible_line_comment(existing_comment: &str, new_visible: &str) -> String {
+    let (_, f, b) = extract_np_names(existing_comment);
+    compose_comment_with_np_names(new_visible, &f, &b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2133,6 +2942,229 @@ mod tests {
         assert!(!auto_sync_closing_lines(&mut clean_doc));
         let cl_after = &clean_doc.elements[0].left_lines[2];
         assert!(cl_after.fade_out.as_ref().is_some_and(|f| f.use_module_color));
+    }
+
+    #[test]
+    fn test_duplicate_element_and_swap_left_right_all() {
+        let mut doc = FormDocument::new_default_template();
+        assert!(duplicate_element(&mut doc, 0).is_none());
+
+        let mut neck = ShapeElement {
+            index: 2,
+            art_tag_id: ElementType::Neckline.to_id(),
+            name: "Yaka".to_string(),
+            mirrored: true,
+            offset_x_stitches_base: 12.0,
+            offset_x_mm_base: 24.0,
+            offset_x_stitches: 6.0,
+            offset_x_mm: 12.0,
+            left_lines: vec![LineSegment {
+                index: 1,
+                tag_id: 50,
+                guid_id: "{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}".to_string(),
+                param_guid_id: "{BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB}".to_string(),
+                rows: 30,
+                stitches: 10,
+                points: vec![PointEntry {
+                    index: 0,
+                    punkt_tag_id: 90,
+                    offsets: vec![PointOffset {
+                        x: 5,
+                        y: 0,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            right_lines: vec![LineSegment {
+                index: 1,
+                tag_id: 51,
+                guid_id: "{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}".to_string(),
+                param_guid_id: "{BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB}".to_string(),
+                rows: 30,
+                stitches: -10,
+                ..Default::default()
+            }],
+            has_left_lines_section: true,
+            has_right_lines_section: true,
+            ..Default::default()
+        };
+        neck.left_lines[0].child_order = vec![KanteChildSlot::Point(0)];
+        doc.elements.push(neck);
+
+        let dup_idx = duplicate_element(&mut doc, 1).unwrap();
+        assert_eq!(dup_idx, 2);
+        assert_ne!(doc.elements[dup_idx].left_lines[0].tag_id, doc.elements[1].left_lines[0].tag_id);
+        assert_ne!(doc.elements[dup_idx].left_lines[0].guid_id, doc.elements[1].left_lines[0].guid_id);
+        assert_eq!(
+            doc.elements[dup_idx].left_lines[0].guid_id,
+            doc.elements[dup_idx].right_lines[0].guid_id
+        );
+        assert_ne!(
+            doc.elements[dup_idx].left_lines[0].points[0].punkt_tag_id,
+            doc.elements[1].left_lines[0].points[0].punkt_tag_id
+        );
+
+        // Add asymmetric secondary element to verify swap_left_right_all flips base shift & lines
+        // while keeping half-separation `offset_x_*` intact (so geometry mirrors across X = 0).
+        let asym = ShapeElement {
+            index: 4,
+            art_tag_id: ElementType::Hole.to_id(),
+            mirrored: false,
+            offset_x_stitches_base: -15.0,
+            offset_x_mm_base: -30.0,
+            offset_x_stitches: 5.0,
+            offset_x_mm: 10.0,
+            left_lines: vec![LineSegment {
+                index: 1,
+                tag_id: 60,
+                rows: 20,
+                stitches: 8,
+                ..Default::default()
+            }],
+            right_lines: vec![LineSegment {
+                index: 1,
+                tag_id: 61,
+                rows: 20,
+                stitches: -4,
+                ..Default::default()
+            }],
+            has_left_lines_section: true,
+            has_right_lines_section: true,
+            ..Default::default()
+        };
+        doc.elements.push(asym);
+
+        let before_geom = crate::math::evaluate_document_geometry(&doc);
+        let before_asym_l_x = before_geom.elements[3].left_segments[0].start_st.0;
+        let before_asym_r_x = before_geom.elements[3].right_segments[0].start_st.0;
+
+        assert!(swap_left_right_all(&mut doc));
+        // Mirrored neckline: base shift negated, half-separation preserved, point moved L->R
+        assert!((doc.elements[1].offset_x_stitches_base - (-12.0)).abs() < 1e-6);
+        assert!((doc.elements[1].offset_x_mm_base - (-24.0)).abs() < 1e-6);
+        assert!((doc.elements[1].offset_x_stitches - 6.0).abs() < 1e-6);
+        assert!((doc.elements[1].offset_x_mm - 12.0).abs() < 1e-6);
+        assert!(doc.elements[1].left_lines[0].points.is_empty());
+        assert_eq!(doc.elements[1].right_lines[0].points.len(), 1);
+        assert_eq!(doc.elements[1].right_lines[0].points[0].offsets[0].x, -5);
+        // Asymmetric hole: base shift negated, half-separation preserved, lines swapped and X signs flipped
+        assert!((doc.elements[3].offset_x_stitches_base - 15.0).abs() < 1e-6);
+        assert!((doc.elements[3].offset_x_mm_base - 30.0).abs() < 1e-6);
+        assert!((doc.elements[3].offset_x_stitches - 5.0).abs() < 1e-6);
+        assert!((doc.elements[3].offset_x_mm - 10.0).abs() < 1e-6);
+        assert_eq!(doc.elements[3].left_lines[0].stitches, 4);
+        assert_eq!(doc.elements[3].right_lines[0].stitches, -8);
+
+        let after_geom = crate::math::evaluate_document_geometry(&doc);
+        assert_eq!(after_geom.elements[3].left_segments[0].start_st.0, -before_asym_r_x);
+        assert_eq!(after_geom.elements[3].right_segments[0].start_st.0, -before_asym_l_x);
+    }
+
+    #[test]
+    fn doubling_sync_and_margin_swap_work_mirrored_and_unmirrored() {
+        use crate::model::{DoublingMultiple, DoublingRacking, DoublingSettings, FadeOutProps, ModuleAssignment, NarrowingProps};
+
+        let make_dbl_line = |index: i32, rows: i32, stitches: i32, sc: i32, ox: i32| {
+            let mut m = ModuleAssignment::default();
+            m.fair_isle_status = 1;
+            LineSegment {
+                index,
+                rows,
+                stitches,
+                function: LineFunction::Narrowing,
+                narrowing: Some(NarrowingProps {
+                    stitch_count: sc,
+                    modules: vec![m],
+                    ..Default::default()
+                }),
+                fade_out: if ox != 0 {
+                    Some(FadeOutProps {
+                        offset_x: ox,
+                        ..Default::default()
+                    })
+                } else {
+                    None
+                },
+                ..Default::default()
+            }
+        };
+
+        let s_custom = DoublingSettings {
+            racking: DoublingRacking::Jacquard2,
+            multiple: DoublingMultiple::Even,
+            center_out: true,
+            shift: 1,
+        }
+        .encode_to_stitch_count();
+        let ox_10_14 = DoublingSettings::pack_margins(10, 14);
+        let ox_14_10 = DoublingSettings::pack_margins(14, 10);
+
+        // Unmirrored element with overlapping course spans (even different line indices!)
+        let mut doc = FormDocument::default();
+        doc.elements.clear();
+        doc.elements.push(ShapeElement {
+            index: 1,
+            art_tag_id: ElementType::BasicShape.to_id(),
+            mirrored: false,
+            left_lines: vec![
+                LineSegment { index: 1, rows: 10, ..Default::default() },
+                make_dbl_line(2, 20, 20, 1, 0),
+            ],
+            right_lines: vec![
+                make_dbl_line(1, 30, -20, 1, 0),
+            ],
+            has_left_lines_section: true,
+            has_right_lines_section: true,
+            ..Default::default()
+        });
+
+        // Edit Left line 2 -> syncs Right line 1
+        doc.elements[0].left_lines[1].narrowing.as_mut().unwrap().stitch_count = s_custom;
+        doc.elements[0].left_lines[1].fade_out = Some(FadeOutProps {
+            offset_x: ox_10_14,
+            ..Default::default()
+        });
+        sync_doubling_settings_for_line(&mut doc, 0, false, 1);
+        assert_eq!(doc.elements[0].right_lines[0].narrowing.as_ref().unwrap().stitch_count, s_custom);
+        assert_eq!(doc.elements[0].right_lines[0].fade_out.as_ref().unwrap().offset_x, ox_10_14);
+
+        // swap_left_right swaps Soldan <-> Sağdan margins
+        assert!(swap_left_right(&mut doc, 0));
+        assert_eq!(doc.elements[0].left_lines[0].fade_out.as_ref().unwrap().offset_x, ox_14_10);
+        assert_eq!(doc.elements[0].right_lines[1].fade_out.as_ref().unwrap().offset_x, ox_14_10);
+
+        // Mirrored element: editing Right syncs Left, and swap_left_right_all swaps margins
+        doc.elements[0].mirrored = true;
+        doc.elements[0].left_lines = vec![make_dbl_line(1, 20, 20, 1, 0)];
+        doc.elements[0].right_lines = vec![make_dbl_line(1, 20, -20, s_custom, ox_10_14)];
+        sync_doubling_settings_for_line(&mut doc, 0, true, 0);
+        assert_eq!(doc.elements[0].left_lines[0].narrowing.as_ref().unwrap().stitch_count, s_custom);
+        assert_eq!(doc.elements[0].left_lines[0].fade_out.as_ref().unwrap().offset_x, ox_10_14);
+
+        assert!(swap_left_right_all(&mut doc));
+        assert_eq!(doc.elements[0].left_lines[0].fade_out.as_ref().unwrap().offset_x, ox_14_10);
+        assert_eq!(doc.elements[0].right_lines[0].fade_out.as_ref().unwrap().offset_x, ox_14_10);
+    }
+
+    #[test]
+    fn np_name_tags_roundtrip_and_preserve_visible_comment() {
+        let c = compose_comment_with_np_names("Kol başlangıcı", "reglan npj ayarı", "arka [sıkı] ÖÜÇĞŞ");
+        assert_eq!(c, "Kol başlangıcı [NPF:reglan npj ayari] [NPB:arka siki OUCGS]");
+        let (vis, f, b) = extract_np_names(&c);
+        assert_eq!(vis, "Kol başlangıcı");
+        assert_eq!(f, "reglan npj ayari");
+        assert_eq!(b, "arka siki OUCGS");
+
+        // Editing visible comment preserves NP tags
+        let c2 = set_visible_line_comment(&c, "Yeni not");
+        assert_eq!(c2, "Yeni not [NPF:reglan npj ayari] [NPB:arka siki OUCGS]");
+        assert_eq!(visible_line_comment(&c2), "Yeni not");
+
+        // Clearing both NP names leaves clean comment without any tags
+        let c3 = compose_comment_with_np_names("Sadece not", "", "  ");
+        assert_eq!(c3, "Sadece not");
     }
 }
 

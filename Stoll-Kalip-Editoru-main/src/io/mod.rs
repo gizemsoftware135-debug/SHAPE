@@ -246,28 +246,53 @@ fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<(), IoError> {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let ok = unsafe {
-            MoveFileExW(
-                src.as_ptr(),
-                dst.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if ok == 0 {
+        let mut last_err: Option<std::io::Error> = None;
+        for attempt in 0..5u64 {
+            let ok = unsafe {
+                MoveFileExW(
+                    src.as_ptr(),
+                    dst.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            };
+            if ok != 0 {
+                return Ok(());
+            }
             let err = std::io::Error::last_os_error();
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(IoError::Io(err));
+            let raw = err.raw_os_error().unwrap_or(0);
+            // Retry transient sharing/lock/AV errors (ERROR_ACCESS_DENIED=5, ERROR_SHARING_VIOLATION=32, ERROR_LOCK_VIOLATION=33)
+            let transient = matches!(raw, 5 | 32 | 33);
+            last_err = Some(err);
+            if !transient || attempt == 4 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40 + attempt * 15));
         }
-        Ok(())
+        let _ = std::fs::remove_file(&tmp_path);
+        Err(IoError::Io(last_err.unwrap_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::Other, "MoveFileExW failed")
+        })))
     }
 
     #[cfg(not(windows))]
     {
-        if let Err(e) = std::fs::rename(&tmp_path, path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(IoError::Io(e));
+        let mut last_err: Option<std::io::Error> = None;
+        for attempt in 0..5u64 {
+            match std::fs::rename(&tmp_path, path) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt == 4 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(40 + attempt * 15));
+                }
+            }
         }
-        Ok(())
+        let _ = std::fs::remove_file(&tmp_path);
+        Err(IoError::Io(last_err.unwrap_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::Other, "rename failed")
+        })))
     }
 }
 
@@ -325,12 +350,16 @@ pub fn save_to_bytes_with_options(
     // 2. Write `Form` stream (UTF-16LE, exact BOM/CRLF preservation).
     // If UI density is unset (0.0), write Stoll's safe factory default (30.0 / 100mm) into `/Form`
     // so M1plus never divides by zero, while `/StollKalipEditorMeta` records `density_unset=1`.
-    let form_text = if doc.header.density_x <= 0.0 || doc.header.density_y <= 0.0 {
+    let form_text = if !doc.header.density_x.is_finite()
+        || doc.header.density_x <= 0.0
+        || !doc.header.density_y.is_finite()
+        || doc.header.density_y <= 0.0
+    {
         let mut safe_doc = doc.clone();
-        if safe_doc.header.density_x <= 0.0 {
+        if !safe_doc.header.density_x.is_finite() || safe_doc.header.density_x <= 0.0 {
             safe_doc.header.density_x = 30.0;
         }
-        if safe_doc.header.density_y <= 0.0 {
+        if !safe_doc.header.density_y.is_finite() || safe_doc.header.density_y <= 0.0 {
             safe_doc.header.density_y = 30.0;
         }
         serialize_form_text(&safe_doc)
@@ -661,19 +690,154 @@ pub fn parse_dxf_contour(text: &str, name: &str) -> Result<FormDocument, IoError
     }
 
     // Check whether the imported DXF contour is a full closed polygon vs a half-shape.
-    // A closed polygon (first == last vertex) must NOT be mirrored onto itself.
+    // A closed polygon (first == last vertex) must NOT be mirrored onto itself, and any
+    // descending side segments (`dy < 0`) must be converted into ascending `right_lines`
+    // starting from the bottom hem so Stoll never receives negative `Reihen`.
     let is_closed_polygon = vertices.len() >= 4
         && (vertices.first().unwrap().0 - vertices.last().unwrap().0).abs() < 1e-3
         && (vertices.first().unwrap().1 - vertices.last().unwrap().1).abs() < 1e-3;
 
-    let el = &mut doc.elements[0];
-    el.left_lines = kantes;
-    el.right_lines.clear();
     if is_closed_polygon {
+        let mut pts = vertices[..vertices.len() - 1].to_vec();
+        let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        let bot_eps = 1e-3;
+        let top_eps = 1e-3;
+        let has_height = (max_y - min_y) > 1e-3;
+        let has_neg_dy = kantes.iter().any(|s| s.rows < 0 || s.height_mm < -1e-4);
+        if has_height && has_neg_dy {
+            let mut area2 = 0.0;
+            for i in 0..pts.len() {
+                let a = pts[i];
+                let b = pts[(i + 1) % pts.len()];
+                area2 += a.0 * b.1 - b.0 * a.1;
+            }
+            if area2 < 0.0 {
+                pts.reverse();
+            }
+            let start_idx = pts
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| (p.1 - min_y).abs() <= bot_eps)
+                .min_by(|a, b| a.1 .0.partial_cmp(&b.1 .0).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            pts.rotate_left(start_idx);
+            let center_x = {
+                let min_x = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let max_x = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                (min_x + max_x) * 0.5
+            };
+            let top_idx = pts
+                .iter()
+                .enumerate()
+                .position(|(_, p)| (p.1 - max_y).abs() <= top_eps)
+                .unwrap_or(pts.len() / 2);
+            let mut right_chain: Vec<(f64, f64)> = pts[..=top_idx].to_vec();
+            let mut left_chain: Vec<(f64, f64)> = pts[top_idx..].to_vec();
+            left_chain.push(pts[0]);
+            left_chain.reverse();
+
+            // Strip leading bottom-hem vertices on right_chain up to the bottom-right corner
+            // so `right_lines[0]` (`BaseLine`) starts at `+half_hem_right` instead of `-half_hem_left`.
+            if let Some(br_idx) = right_chain
+                .iter()
+                .enumerate()
+                .take_while(|(_, p)| (p.1 - min_y).abs() <= bot_eps)
+                .map(|(i, _)| i)
+                .last()
+            {
+                if br_idx > 0 {
+                    right_chain.drain(..br_idx);
+                }
+            }
+            // Strip trailing horizontal top-edge vertices past top-left / top-right on BOTH chains
+            // so closing lines close cleanly to `center_x` without overshooting across the centerline.
+            while left_chain.len() >= 2
+                && (left_chain[left_chain.len() - 1].1 - max_y).abs() <= top_eps
+                && (left_chain[left_chain.len() - 2].1 - max_y).abs() <= top_eps
+            {
+                left_chain.pop();
+            }
+            while right_chain.len() >= 2
+                && (right_chain[right_chain.len() - 1].1 - max_y).abs() <= top_eps
+                && (right_chain[right_chain.len() - 2].1 - max_y).abs() <= top_eps
+            {
+                right_chain.pop();
+            }
+            // Stop each chain at its first local maximum if a neckline dip reverses downward
+            if let Some(peak_l) = left_chain.windows(2).position(|w| w[1].1 < w[0].1 - top_eps) {
+                left_chain.truncate(peak_l + 1);
+            }
+            if let Some(peak_r) = right_chain.windows(2).position(|w| w[1].1 < w[0].1 - top_eps) {
+                right_chain.truncate(peak_r + 1);
+            }
+
+            let build_side = |chain: &[(f64, f64)],
+                              is_left: bool,
+                              doc_ref: &mut FormDocument|
+             -> Vec<crate::model::LineSegment> {
+                let mut side_k = Vec::new();
+                if let Some(first) = chain.first() {
+                    let base_dx = first.0 - center_x;
+                    let mut base = crate::model::LineSegment {
+                        index: 1,
+                        tag_id: doc_ref.next_line_tag_id(),
+                        width_mm: crate::math::units::round2(base_dx),
+                        height_mm: 0.0,
+                        function: crate::model::LineFunction::BaseLine,
+                        ..Default::default()
+                    };
+                    crate::math::units::recalc_line_from_mm(&mut base, &hdr);
+                    side_k.push(base);
+                }
+                for w in chain.windows(2) {
+                    let dx = w[1].0 - w[0].0;
+                    let dy = (w[1].1 - w[0].1).max(0.0);
+                    if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
+                        continue;
+                    }
+                    let mut seg = crate::model::LineSegment {
+                        index: (side_k.len() + 1) as i32,
+                        tag_id: doc_ref.next_line_tag_id(),
+                        width_mm: crate::math::units::round2(dx),
+                        height_mm: crate::math::units::round2(dy),
+                        ..Default::default()
+                    };
+                    crate::math::units::recalc_line_from_mm(&mut seg, &hdr);
+                    crate::math::units::auto_detect_line_function(&mut seg, false, is_left);
+                    side_k.push(seg);
+                }
+                side_k
+            };
+
+            let r_lines = build_side(&right_chain, false, &mut doc);
+            let l_lines = build_side(&left_chain, true, &mut doc);
+            if l_lines.len() >= 2 && r_lines.len() >= 2 {
+                let el2 = &mut doc.elements[0];
+                el2.left_lines = l_lines;
+                el2.right_lines = r_lines;
+                el2.mirrored = false;
+                el2.has_left_lines_section = true;
+                el2.has_right_lines_section = true;
+                crate::math::ensure_all_closing_lines(&mut doc);
+                crate::math::auto_sync_closing_lines(&mut doc);
+                doc.elements[0].renumber_lines(crate::model::LineSide::Left);
+                doc.elements[0].renumber_lines(crate::model::LineSide::Right);
+                doc.dirty = true;
+                return Ok(doc);
+            }
+        }
+        let el = &mut doc.elements[0];
+        el.left_lines = kantes;
+        el.right_lines.clear();
         el.mirrored = false;
         el.has_right_lines_section = false;
         el.renumber_lines(crate::model::LineSide::Left);
     } else {
+        let el = &mut doc.elements[0];
+        el.left_lines = kantes;
+        el.right_lines.clear();
         el.mirrored = true;
         el.renumber_lines(crate::model::LineSide::Left);
         crate::math::operations::sync_mirrored_right_lines(&mut doc, 0);
@@ -683,14 +847,21 @@ pub fn parse_dxf_contour(text: &str, name: &str) -> Result<FormDocument, IoError
 }
 
 /// Serialize per-line Curve Editor metadata into a compact UTF-8 text block for `/StollKalipEditorMeta`.
-fn serialize_editor_meta_bytes(doc: &FormDocument) -> Option<Vec<u8>> {
+pub(crate) fn serialize_editor_meta_bytes(doc: &FormDocument) -> Option<Vec<u8>> {
     use crate::model::compute_curve_steps_hash;
 
     let mut lines = Vec::new();
-    if doc.header.density_x <= 0.0 || doc.header.density_y <= 0.0 {
-        lines.push("density_unset=1".to_string());
+    if !doc.header.density_x.is_finite() || doc.header.density_x <= 0.0 {
+        lines.push("density_x_unset=1".to_string());
     }
+    if !doc.header.density_y.is_finite() || doc.header.density_y <= 0.0 {
+        lines.push("density_y_unset=1".to_string());
+    }
+    let mut ser_ei = 0usize;
     for (ei, el) in doc.elements.iter().enumerate() {
+        if serializer::is_empty_secondary_element(ei, el) {
+            continue;
+        }
         for (side_ch, side_lines) in [('L', &el.left_lines), ('R', &el.right_lines)] {
             for (li, line) in side_lines.iter().enumerate() {
                 let Some(ref curve) = line.curve else {
@@ -709,7 +880,7 @@ fn serialize_editor_meta_bytes(doc: &FormDocument) -> Option<Vec<u8>> {
                         .join(";");
                     let eff_rm = m.row_multiple.max(if m.even_courses { 2 } else { 1 });
                     lines.push(format!(
-                        "E{ei}:{side_ch}:{li}={},{},{},{},{},{},{},{},{hash},{},{},{}",
+                        "E{ser_ei}:{side_ch}:{li}={},{},{},{},{},{},{},{},{hash},{},{},{}",
                         m.form.to_id(),
                         u8::from(m.reverse_j),
                         u8::from(m.drive_by_height),
@@ -725,6 +896,7 @@ fn serialize_editor_meta_bytes(doc: &FormDocument) -> Option<Vec<u8>> {
                 }
             }
         }
+        ser_ei += 1;
     }
     if lines.is_empty() {
         None
@@ -739,7 +911,7 @@ fn serialize_editor_meta_bytes(doc: &FormDocument) -> Option<Vec<u8>> {
 }
 
 /// Parse `/StollKalipEditorMeta` and attach `curve_meta` to matching lines whose step hash still matches.
-fn apply_editor_meta_bytes(doc: &mut FormDocument, raw: &[u8]) {
+pub(crate) fn apply_editor_meta_bytes(doc: &mut FormDocument, raw: &[u8]) {
     use crate::model::{compute_curve_steps_hash, CurveEditorMeta, CurveForm};
 
     let Ok(text) = std::str::from_utf8(raw) else {
@@ -752,6 +924,14 @@ fn apply_editor_meta_bytes(doc: &mut FormDocument, raw: &[u8]) {
         }
         if line == "density_unset=1" {
             doc.header.density_x = 0.0;
+            doc.header.density_y = 0.0;
+            continue;
+        }
+        if line == "density_x_unset=1" {
+            doc.header.density_x = 0.0;
+            continue;
+        }
+        if line == "density_y_unset=1" {
             doc.header.density_y = 0.0;
             continue;
         }
@@ -827,8 +1007,8 @@ fn apply_editor_meta_bytes(doc: &mut FormDocument, raw: &[u8]) {
                 s.split(';')
                     .filter_map(|pair| {
                         let (us, vs) = pair.split_once(':')?;
-                        let u = us.parse::<f64>().ok()?.clamp(0.01, 0.99);
-                        let v = vs.parse::<f64>().ok()?.clamp(0.0, 1.0);
+                        let u = us.parse::<f64>().ok().filter(|v| v.is_finite())?.clamp(0.01, 0.99);
+                        let v = vs.parse::<f64>().ok().filter(|v| v.is_finite())?.clamp(0.0, 1.0);
                         Some((u, v))
                     })
                     .collect()

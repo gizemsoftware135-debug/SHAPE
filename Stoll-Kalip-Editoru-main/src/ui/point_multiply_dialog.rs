@@ -140,13 +140,15 @@ impl PointMultiplyDialogState {
         let def_pos = centered_modal_pos(ctx, vec2(450.0, 420.0));
         let dlg_title = tr_en("İşaretleme noktalarını çoğalt", "Multiply marking points");
 
+        let win_id = egui::Id::new("point_multiply_modal");
+        let cur_pos = crate::ui::theme::modal_window_pos(ctx, win_id, def_pos);
         egui::Window::new(dlg_title)
-            .id(egui::Id::new("point_multiply_modal"))
+            .id(win_id)
             .title_bar(false)
             .collapsible(false)
-            .movable(true)
+            .movable(false)
+            .current_pos(cur_pos)
             .resizable(false)
-            .default_pos(def_pos)
             .frame(
                 Frame::NONE
                     .fill(colors::CHROME_BG)
@@ -156,7 +158,7 @@ impl PointMultiplyDialogState {
             )
             .show(ctx, |ui| {
                 ui.set_min_width(440.0);
-                if paint_win32_modal_titlebar(ui, dlg_title, "pm_close_x") {
+                if paint_win32_modal_titlebar(ui, dlg_title, "pm_close_x", win_id, def_pos) {
                     close = true;
                 }
                 Frame::NONE
@@ -660,7 +662,13 @@ impl PointMultiplyDialogState {
     }
 }
 
-fn paint_win32_modal_titlebar(ui: &mut Ui, title: &str, close_id: &str) -> bool {
+fn paint_win32_modal_titlebar(
+    ui: &mut Ui,
+    title: &str,
+    close_id: &str,
+    win_id: egui::Id,
+    default_pos: egui::Pos2,
+) -> bool {
     let w = ui.available_width().max(240.0);
     let (bar_rect, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
     let painter = ui.painter();
@@ -675,6 +683,7 @@ fn paint_win32_modal_titlebar(ui: &mut Ui, title: &str, close_id: &str) -> bool 
         pos2(bar_rect.right(), bar_rect.bottom() - 1.0),
     );
     let close_resp = ui.interact(close_rect, ui.id().with(close_id), Sense::click());
+    crate::ui::theme::handle_titlebar_drag(ui, win_id, bar_rect, close_rect, default_pos);
     let hov = close_resp.hovered();
     if hov {
         painter.rect_filled(close_rect, CornerRadius::ZERO, Color32::from_rgb(0xE8, 0x11, 0x23));

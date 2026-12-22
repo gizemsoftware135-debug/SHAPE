@@ -86,13 +86,15 @@ impl FormatConvertDialogState {
         show_modal_backdrop(ctx, "format_convert_backdrop", false);
         let def_pos = centered_modal_pos(ctx, vec2(548.0, 420.0));
 
+        let win_id = egui::Id::new("format_convert_modal");
+        let cur_pos = crate::ui::theme::modal_window_pos(ctx, win_id, def_pos);
         egui::Window::new(title)
-            .id(egui::Id::new("format_convert_modal"))
+            .id(win_id)
             .title_bar(false)
             .collapsible(false)
-            .movable(true)
+            .movable(false)
+            .current_pos(cur_pos)
             .resizable(false)
-            .default_pos(def_pos)
             .frame(
                 Frame::NONE
                     .fill(colors::CHROME_BG)
@@ -102,7 +104,7 @@ impl FormatConvertDialogState {
             )
             .show(ctx, |ui| {
                 ui.set_min_width(544.0);
-                if paint_win32_fc_titlebar(ui, title) {
+                if paint_win32_fc_titlebar(ui, title, win_id, def_pos) {
                     close = true;
                 }
                 Frame::NONE
@@ -388,14 +390,15 @@ impl FormatConvertDialogState {
                                 .corner_radius(CornerRadius::ZERO);
                             if ui.add_sized(vec2(124.0, 23.0), ok_btn).clicked() {
                                 commit = true;
-                                close = true;
                             }
                         });
                     });
             });
 
         if commit {
-            self.apply_conversion(doc, undo, state, &preview_header);
+            if self.apply_conversion(doc, undo, state, &preview_header) {
+                close = true;
+            }
             if self.save_as_after {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
@@ -434,36 +437,36 @@ impl FormatConvertDialogState {
         undo: &mut UndoStack,
         state: &mut UiState,
         new_hdr: &FormHeader,
-    ) {
-        undo.push(tr_en("Format çevrimi", "Format conversion"), doc);
+    ) -> bool {
+        let mut converted = doc.clone();
+        let density_changed =
+            (converted.header.density_base_mm - new_hdr.density_base_mm).abs() > 1e-6
+                || (converted.header.density_x - new_hdr.density_x).abs() > 1e-6
+                || (converted.header.density_y - new_hdr.density_y).abs() > 1e-6;
 
-        let density_changed = (doc.header.density_base_mm - new_hdr.density_base_mm).abs() > 1e-6
-            || (doc.header.density_x - new_hdr.density_x).abs() > 1e-6
-            || (doc.header.density_y - new_hdr.density_y).abs() > 1e-6;
-
-        doc.header.density_base_mm = new_hdr.density_base_mm;
-        doc.header.density_x = new_hdr.density_x;
-        doc.header.density_y = new_hdr.density_y;
-        doc.header.display_unit = new_hdr.display_unit;
+        converted.header.density_base_mm = new_hdr.density_base_mm;
+        converted.header.density_x = new_hdr.density_x;
+        converted.header.density_y = new_hdr.density_y;
+        converted.header.display_unit = new_hdr.display_unit;
 
         if density_changed {
-            recalc_document_for_density_change(doc);
+            recalc_document_for_density_change(&mut converted);
         }
 
-        convert_input_format(doc, self.target_format);
-        auto_sync_closing_lines(doc);
+        convert_input_format(&mut converted, self.target_format);
+        auto_sync_closing_lines(&mut converted);
 
-        for ei in 0..doc.elements.len() {
-            sync_mirrored_right_lines(doc, ei);
+        for ei in 0..converted.elements.len() {
+            sync_mirrored_right_lines(&mut converted, ei);
         }
 
         if self.save_as_after {
             let is_mm = self.target_format == InputFormat::Mm;
             let default_ext = if is_mm { "shv" } else { "shp" };
-            let base_name = if doc.header.name.trim().is_empty() {
+            let base_name = if converted.header.name.trim().is_empty() {
                 tr_en("Yeni", "New")
             } else {
-                doc.header.name.trim()
+                converted.header.name.trim()
             };
             let default_name = format!("{base_name}.{default_ext}");
             let _topmost_guard =
@@ -498,9 +501,27 @@ impl FormatConvertDialogState {
                 dialog = dialog.set_directory(dir);
             }
 
-            if let Some(path) = dialog.save_file() {
-                match prepare_and_save_doc(doc, &path, true) {
-                    Ok(_) => {
+            if let Some(mut path) = dialog.save_file() {
+                if let Some(div_err) =
+                    stoll_kalip_editoru::doubling_addon::validate_document_doubling_divisibility(
+                        &converted,
+                    )
+                {
+                    state.blocking_warning_modal = Some((
+                        tr_en("Doubling Sayısı Uyumsuz", "Doubling Count Mismatch").to_string(),
+                        div_err.clone(),
+                    ));
+                    state.set_status(div_err, true);
+                    return false;
+                } else {
+                    if path.extension().is_none() {
+                        path.set_extension(default_ext);
+                    }
+                    match prepare_and_save_doc(&mut converted, &path, true) {
+                        Ok(_) => {
+                            undo.push(tr_en("Format çevrimi", "Format conversion"), doc);
+                            *doc = converted;
+                            undo.mark_saved();
                         state.recent_files.retain(|p| p != &path);
                         state.recent_files.insert(0, path.clone());
                         state.recent_files.truncate(8);
@@ -535,9 +556,9 @@ impl FormatConvertDialogState {
                             },
                             false,
                         );
+                        return true;
                     }
                     Err(e) => {
-                        doc.dirty = true;
                         state.set_status(
                             if is_en() {
                                 format!("Save error: {e}")
@@ -546,40 +567,26 @@ impl FormatConvertDialogState {
                             },
                             true,
                         );
+                        return false;
                     }
                 }
-            } else {
-                // Save As was cancelled: detach stale file_path if extension no longer matches target format
-                let ext_matches = doc
-                    .file_path
-                    .as_ref()
-                    .and_then(|p| p.extension())
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.eq_ignore_ascii_case(default_ext))
-                    .unwrap_or(false);
-                if !ext_matches {
-                    doc.file_path = None;
                 }
-                doc.dirty = true;
+            } else {
+                // Save As was cancelled: leave live doc, undo stack, and file_path completely untouched!
                 state.set_status(
                     if is_en() {
-                        format!(
-                            "Input format converted: {} (save cancelled)",
-                            input_format_label(self.target_format)
-                        )
+                        "Input format conversion cancelled.".to_string()
                     } else {
-                        format!(
-                            "Giriş formatı dönüştürüldü: {} (kayıt iptal edildi)",
-                            input_format_label(self.target_format)
-                        )
+                        "Giriş formatı dönüştürme iptal edildi.".to_string()
                     },
                     false,
                 );
+                return false;
             }
         } else {
             let is_mm = self.target_format == InputFormat::Mm;
             let expected_ext = if is_mm { "shv" } else { "shp" };
-            let ext_matches = doc
+            let ext_matches = converted
                 .file_path
                 .as_ref()
                 .and_then(|p| p.extension())
@@ -587,9 +594,11 @@ impl FormatConvertDialogState {
                 .map(|e| e.eq_ignore_ascii_case(expected_ext))
                 .unwrap_or(false);
             if !ext_matches {
-                doc.file_path = None;
+                converted.file_path = None;
             }
-            doc.dirty = true;
+            undo.push(tr_en("Format çevrimi", "Format conversion"), doc);
+            converted.dirty = true;
+            *doc = converted;
             state.set_status(
                 if is_en() {
                     format!(
@@ -604,6 +613,7 @@ impl FormatConvertDialogState {
                 },
                 false,
             );
+            true
         }
     }
 }
@@ -675,7 +685,12 @@ fn preview_line_conversion(
     }
 }
 
-fn paint_win32_fc_titlebar(ui: &mut Ui, title: &str) -> bool {
+fn paint_win32_fc_titlebar(
+    ui: &mut Ui,
+    title: &str,
+    win_id: egui::Id,
+    default_pos: egui::Pos2,
+) -> bool {
     let w = ui.available_width().max(240.0);
     let (bar_rect, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
     let painter = ui.painter();
@@ -690,6 +705,7 @@ fn paint_win32_fc_titlebar(ui: &mut Ui, title: &str) -> bool {
         pos2(bar_rect.right(), bar_rect.bottom() - 1.0),
     );
     let close_resp = ui.interact(close_rect, ui.id().with("fc_close_x"), Sense::click());
+    crate::ui::theme::handle_titlebar_drag(ui, win_id, bar_rect, close_rect, default_pos);
     let hov = close_resp.hovered();
     if hov {
         painter.rect_filled(close_rect, CornerRadius::ZERO, Color32::from_rgb(0xE8, 0x11, 0x23));

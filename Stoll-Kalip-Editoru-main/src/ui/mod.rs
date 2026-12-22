@@ -196,16 +196,22 @@ pub struct UiState {
     pub show_detail_columns: bool,
     pub show_dimensions: bool,
     pub settings_popover_open: bool,
+    pub settings_active_tab: usize,
+    pub highlight_doubling_addon: bool,
+    pub scroll_to_doubling_addon: bool,
+    pub blocking_warning_modal: Option<(String, String)>,
     pub active_table_side: LineSide,
     /// Inline grid unit toggle: `true` displays/edits Boy & En in cm directly.
     pub grid_unit_cm: bool,
     /// Collapse mirrored `Sağ çizgiler` / `Sağ işaretler` card to give `Sol` full height.
     pub right_panel_collapsed: bool,
 
-    /// Clipboard for lines & markers (`Ctrl+C` / `Ctrl+V`).
+    /// Clipboard for lines, markers & secondary elements (`Ctrl+C` / `Ctrl+V`).
     pub copied_lines: Vec<LineSegment>,
     pub copied_lines_side: LineSide,
     pub copied_markers: Vec<PointEntry>,
+    pub copied_element: Option<stoll_kalip_editoru::model::ShapeElement>,
+    pub copied_element_ext_modules: Vec<stoll_kalip_editoru::model::ExternalLocalModule>,
     pub last_copied_clipboard_text: Option<String>,
 
     /// Dialog requests (consumed by `ui-dialogs` / `app.rs`).
@@ -265,12 +271,18 @@ impl Default for UiState {
             show_detail_columns: false,
             show_dimensions: true,
             settings_popover_open: false,
+            settings_active_tab: 0,
+            highlight_doubling_addon: false,
+            scroll_to_doubling_addon: false,
+            blocking_warning_modal: None,
             active_table_side: LineSide::Left,
             grid_unit_cm: false,
             right_panel_collapsed: true,
             copied_lines: Vec::new(),
             copied_lines_side: LineSide::Left,
             copied_markers: Vec::new(),
+            copied_element: None,
+            copied_element_ext_modules: Vec::new(),
             last_copied_clipboard_text: None,
             line_props_req: None,
             curve_editor_req: None,
@@ -329,6 +341,7 @@ impl UiState {
             || self.pending_dirty_action.is_some()
             || self.m1_prompt_open
             || self.settings_popover_open
+            || self.blocking_warning_modal.is_some()
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -374,6 +387,9 @@ pub enum AppAction {
 
     // Elements toolbar
     AddElement,
+    DuplicateElement,
+    CopyElement,
+    PasteElement,
     DeleteElement,
     SelectAllElements,
     OpenNecklineProps,
@@ -390,6 +406,7 @@ pub enum AppAction {
     PasteInsertLines,
     PasteInsertLinesSymmetric,
     PasteReplaceLinesSymmetric,
+    PasteFadeOutOnly,
     ImportExternalTable,
 
     // Markers toolbar & grid
@@ -505,7 +522,8 @@ pub fn line_function_grid_label_tr(func_id: i32) -> &'static str {
         5 => tr_en("Tiktak", "Gore"),
         6 => tr_en("Remayözleme", "Bind-off"),
         8 => tr_en("Temel", "Base"),
-        9 => tr_en("Reglan M", "Narrowing M"),
+        9 => tr_en("Bağlantı", "Connection"),
+        100 => tr_en("Reglan M", "Narrowing M"),
         _ => "",
     }
 }
@@ -513,11 +531,12 @@ pub fn line_function_grid_label_tr(func_id: i32) -> &'static str {
 /// Map `LineSegment` function to the corresponding initial tab index in Line Properties (`0..=7`).
 pub fn line_function_default_tab(func_id: i32) -> usize {
     match func_id {
-        1 | 9 => 1, // Reglan / Çok kademeli Reglan M
-        2 => 2,     // Artırma
-        3 | 6 => 3, // Remayözleme
-        4 => 4,     // Kenar düzeltme
-        _ => 0,     // Genel
+        1 | 100 => 1, // Reglan / Çok kademeli Reglan M
+        2 => 2,       // Artırma
+        3 | 6 => 3,   // Remayözleme
+        4 => 4,       // Kenar düzeltme
+        9 => 7,       // K&W Bağlantılar
+        _ => 0,       // Genel
     }
 }
 
@@ -608,15 +627,16 @@ pub fn show_studio_modal_window(
         egui::Order::Middle
     };
     let def_pos = centered_modal_pos(ctx, approx_size);
+    let cur_pos = theme::modal_window_pos(ctx, id, def_pos);
 
     let mut win = egui::Window::new(title)
         .id(id)
         .order(order)
         .title_bar(false)
         .collapsible(false)
-        .movable(true)
+        .movable(false)
+        .current_pos(cur_pos)
         .resizable(resizable)
-        .default_pos(def_pos)
         .default_size(approx_size)
         .frame(
             egui::Frame::NONE
@@ -718,6 +738,7 @@ pub fn show_studio_modal_window(
         if close_resp.clicked() {
             close_clicked = true;
         }
+        theme::handle_titlebar_drag(ui, id, bar_rect, close_rect, def_pos);
 
         let title_clip = egui::Rect::from_min_max(
             egui::pos2(text_left, bar_rect.top()),

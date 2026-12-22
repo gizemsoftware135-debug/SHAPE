@@ -1833,13 +1833,10 @@ fn paint_cad_dimensions(
     );
 
     // 1. Başlangıç Eni (bottom width at min_y)
-     // 1. Başlangıç Eni (tam tabandaki y = min_y_mm genişliği)
-    let (bot_l_mm, bot_r_mm) = horizontal_outer_span_at_exact_y(&poly, min_y_mm)
-        .or_else(|| horizontal_outer_span_near_y(&poly, min_y_mm + 0.01))
+    let (bot_l_mm, bot_r_mm) = horizontal_outer_span_at_boundary(&poly, min_y_mm, 1.0)
         .unwrap_or((min_x_mm, max_x_mm));
     let bot_w_mm = (bot_r_mm - bot_l_mm).abs();
     let bot_w_st = mm_to_stitches(bot_w_mm, &doc.header);
-
     let bl = world_to_screen(bot_l_mm, min_y_mm);
     let br = world_to_screen(bot_r_mm, min_y_mm);
     let y_dim = (bl.y.max(br.y) + 20.0).min(canvas_rect.bottom() - 16.0);
@@ -1870,13 +1867,11 @@ fn paint_cad_dimensions(
         placed_dim_rects.push(r);
     }
 
-      // 2. Bitiş Eni (tam tepedeki y = max_y_mm genişliği)
-    let (top_l_mm, top_r_mm) = horizontal_outer_span_at_exact_y(&poly, max_y_mm)
-        .or_else(|| horizontal_outer_span_near_y(&poly, max_y_mm - 0.01))
+    // 2. Bitiş Eni (top width at max_y)
+    let (top_l_mm, top_r_mm) = horizontal_outer_span_at_boundary(&poly, max_y_mm, -1.0)
         .unwrap_or((min_x_mm, max_x_mm));
     let top_w_mm = (top_r_mm - top_l_mm).abs();
     let top_w_st = mm_to_stitches(top_w_mm, &doc.header);
-
     if top_w_st > 0 {
         let tl = world_to_screen(top_l_mm, max_y_mm);
         let tr = world_to_screen(top_r_mm, max_y_mm);
@@ -2267,19 +2262,68 @@ fn horizontal_span_at_y(x: f64, y: f64, poly: &[(f64, f64)]) -> Option<(f64, f64
     }
 }
 
-fn horizontal_outer_span_at_exact_y(poly: &[(f64, f64)], target_y: f64) -> Option<(f64, f64)> {
-    let mut min_x = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
+fn horizontal_outer_span_at_boundary(
+    poly: &[(f64, f64)],
+    target_y: f64,
+    inward_sign: f64,
+) -> Option<(f64, f64)> {
+    let mut poly_min_y = f64::INFINITY;
+    let mut poly_max_y = f64::NEG_INFINITY;
+    for &(_, y) in poly {
+        poly_min_y = poly_min_y.min(y);
+        poly_max_y = poly_max_y.max(y);
+    }
+    let span_y = (poly_max_y - poly_min_y).max(0.0);
+    let y_tol = 1e-4_f64.max(span_y * 1e-6);
+
+    let mut exact_min = f64::INFINITY;
+    let mut exact_max = f64::NEG_INFINITY;
+    let mut count = 0usize;
     for &(x, y) in poly {
-        if (y - target_y).abs() <= 1e-4 {
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
+        if (y - target_y).abs() <= y_tol {
+            exact_min = exact_min.min(x);
+            exact_max = exact_max.max(x);
+            count += 1;
         }
     }
-    if min_x.is_finite() && max_x.is_finite() && (max_x - min_x) > 1e-4 {
-        Some((min_x, max_x))
-    } else {
-        None
+    if count >= 2 && (exact_max - exact_min) > 1e-4 {
+        return Some((exact_min, exact_max));
+    }
+
+    let eps = (span_y * 1e-4).clamp(1e-4, 0.05);
+    horizontal_outer_span_near_y(poly, target_y + inward_sign * eps)
+}
+
+#[cfg(test)]
+mod hem_width_tests {
+    use super::*;
+
+    #[test]
+    fn doubling_1_row_diagonal_keeps_exact_hem_width() {
+        // Mirrors Yeni.shp: 200-needle hem (-333.33..+333.33 mm) at y=0,
+        // immediately followed by 1-row Doubling (width 66.67 mm, height 3.33 mm -> ±266.66 mm),
+        // then straight body up to y=403.33 mm.
+        let poly = vec![
+            (-333.33, 0.0),
+            (-266.66, 3.33),
+            (-266.66, 403.33),
+            (266.66, 403.33),
+            (266.66, 3.33),
+            (333.33, 0.0),
+        ];
+        let (bl, br) = horizontal_outer_span_at_boundary(&poly, 0.0, 1.0).unwrap();
+        assert!((bl - (-333.33)).abs() < 1e-3 && (br - 333.33).abs() < 1e-3);
+        let (tl, tr) = horizontal_outer_span_at_boundary(&poly, 403.33, -1.0).unwrap();
+        assert!((tl - (-266.66)).abs() < 1e-3 && (tr - 266.66).abs() < 1e-3);
+    }
+
+    #[test]
+    fn pointed_bottom_falls_back_to_adaptive_epsilon() {
+        let poly = vec![(0.0, 0.0), (-100.0, 200.0), (100.0, 200.0)];
+        let (bl, br) = horizontal_outer_span_at_boundary(&poly, 0.0, 1.0).unwrap();
+        assert!((br - bl) < 0.05);
+        let (tl, tr) = horizontal_outer_span_at_boundary(&poly, 200.0, -1.0).unwrap();
+        assert!((tl - (-100.0)).abs() < 1e-3 && (tr - 100.0).abs() < 1e-3);
     }
 }
 
@@ -2291,7 +2335,6 @@ fn horizontal_outer_span_near_y(poly: &[(f64, f64)], y: f64) -> Option<(f64, f64
         None
     }
 }
-
 
 fn ray_crossings_vertical(x: f64, poly: &[(f64, f64)]) -> Vec<f64> {
     let n = poly.len();

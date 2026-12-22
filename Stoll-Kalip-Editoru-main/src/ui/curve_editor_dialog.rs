@@ -584,6 +584,8 @@ impl CurveEditorDialogState {
                     self.has_chosen_formula = true;
                     self.curve_form = CurveForm::Line;
                     self.active_formula = Some(CurveForm::Line);
+                    self.j_depth = 0;
+                    self.control_points.clear();
                     // Only reuse `line.step_x` when the straight line was actually stepped (`step_factor > 1`);
                     // unstepped single-segment lines store `step_x == stitches`, which would collapse curves to 1 step.
                     self.step_x_mag = if line.step_factor > 1 && line.step_x != 0 {
@@ -695,12 +697,15 @@ impl CurveEditorDialogState {
             cfg!(test) || std::env::var_os("KALIPEDITOR_CAPTURE_DIR").is_some();
 
         if use_embedded {
+            let win_id = egui::Id::new("curve_editor_modal");
+            let cur_pos = crate::ui::theme::modal_window_pos(ctx, win_id, def_pos);
             egui::Window::new(&title)
-                .id(egui::Id::new("curve_editor_modal"))
+                .id(win_id)
                 .title_bar(false)
                 .collapsible(false)
+                .movable(false)
+                .current_pos(cur_pos)
                 .resizable(true)
-                .default_pos(def_pos)
                 .default_size(vec2(def_w, def_h))
                 .min_size(vec2(min_w, min_h))
                 .frame(
@@ -711,7 +716,7 @@ impl CurveEditorDialogState {
                 )
                 .show(ctx, |ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                    if paint_win32_curve_titlebar(ui, &title) {
+                    if paint_win32_curve_titlebar(ui, &title, win_id, def_pos) {
                         do_close = true;
                     }
                     Frame::NONE
@@ -745,12 +750,15 @@ impl CurveEditorDialogState {
             }
             ctx.show_viewport_immediate(vp_id, vp_builder, |vp_ctx, class| {
                 if class == egui::ViewportClass::Embedded {
+                    let win_id = egui::Id::new("curve_editor_modal");
+                    let cur_pos = crate::ui::theme::modal_window_pos(vp_ctx, win_id, def_pos);
                     egui::Window::new(&title)
-                        .id(egui::Id::new("curve_editor_modal"))
+                        .id(win_id)
                         .title_bar(false)
                         .collapsible(false)
+                        .movable(false)
+                        .current_pos(cur_pos)
                         .resizable(true)
-                        .default_pos(def_pos)
                         .default_size(vec2(def_w, def_h))
                         .min_size(vec2(min_w, min_h))
                         .frame(
@@ -761,7 +769,7 @@ impl CurveEditorDialogState {
                         )
                         .show(vp_ctx, |ui| {
                             ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                            if paint_win32_curve_titlebar(ui, &title) {
+                            if paint_win32_curve_titlebar(ui, &title, win_id, def_pos) {
                                 do_close = true;
                             }
                             Frame::NONE
@@ -868,7 +876,10 @@ impl CurveEditorDialogState {
                 line_idx: req.line_idx,
                 initial_tab: init_tab,
             });
-            // Keep Curve Editor open simultaneously while Line Properties is open
+            // Prevent double-window collision: close Curve Editor when transferring to Line Properties
+            state.curve_editor_req = None;
+            self.active_req = None;
+            return;
         } else if do_apply {
             self.flush_active_edit();
             self.commit_to_doc(doc, undo, state, req);
@@ -1533,6 +1544,8 @@ impl CurveEditorDialogState {
                                 if this.row_multiple >= 2 {
                                     this.single_system = false;
                                     this.min_step_height = this.row_multiple;
+                                } else if prev_m >= 2 && this.min_step_height == prev_m {
+                                    this.min_step_height = 1;
                                 }
                                 *regen = true;
                             }
@@ -1820,10 +1833,10 @@ impl CurveEditorDialogState {
                         for ci in 0..8 {
                             let cw = col_widths[ci];
                             let cell_r = Rect::from_min_size(pos2(sx, sum_y), vec2(cw, summary_h));
-                            let fill = if ci == 0 {
-                                colors::CHROME_BG
+                            let fill = if ci == 3 || ci == 4 {
+                                colors::INPUT_BG
                             } else {
-                                colors::CARD_BG
+                                Color32::from_rgb(0xD6, 0xDC, 0xE5)
                             };
                             top_painter.rect_filled(cell_r, CornerRadius::ZERO, fill);
                             top_painter.rect_stroke(
@@ -2644,8 +2657,9 @@ impl CurveEditorDialogState {
 
         // Build per-step staircase polylines from `(0, 0)` (expanding Stoll `GruppenFaktor` blocks)
         let mut step_paths: Vec<(usize, Vec<(f64, f64)>)> = Vec::new();
-        let mut cx = 0i32;
-        let mut cy = 0i32;
+        let mut cx = 0i64;
+        let mut cy = 0i64;
+        let mut vertex_budget: usize = 4_000;
         let mut min_x = 0.0_f64.min(self.target_dx as f64);
         let mut max_x = 0.0_f64.max(self.target_dx as f64);
         let mut min_y = 0.0_f64.min(self.target_dy as f64);
@@ -2684,28 +2698,42 @@ impl CurveEditorDialogState {
                 (i + 1, self.steps[i].group_factor.max(1))
             };
 
-            let draw_group_reps = group_reps.min(200);
+            let draw_group_reps = if vertex_budget > 0 {
+                group_reps.min(200)
+            } else {
+                0
+            };
+            let mut drawn_groups = 0i32;
             for _ in 0..draw_group_reps {
+                if vertex_budget == 0 {
+                    break;
+                }
+                drawn_groups += 1;
                 for row_idx in i..run_end {
                     let s = &self.steps[row_idx];
                     let mut pts = vec![(cx as f64, cy as f64)];
-                    let reps = s.factor.max(1);
-                    if s.step_height == 0 || s.step_width == 0 {
-                        cx += s.step_width * reps;
-                        cy += s.step_height * reps;
+                    let reps = s.factor.max(1) as i64;
+                    let sw = s.step_width as i64;
+                    let sh = s.step_height as i64;
+                    if sh == 0 || sw == 0 || vertex_budget < 4 {
+                        cx = cx.saturating_add(sw.saturating_mul(reps));
+                        cy = cy.saturating_add(sh.saturating_mul(reps));
                         pts.push((cx as f64, cy as f64));
+                        vertex_budget = vertex_budget.saturating_sub(2);
                     } else {
-                        let draw_reps = reps.min(500);
+                        let max_by_budget = (vertex_budget / 2) as i64;
+                        let draw_reps = reps.min(500).min(max_by_budget);
                         for _ in 0..draw_reps {
-                            cy += s.step_height;
+                            cy = cy.saturating_add(sh);
                             pts.push((cx as f64, cy as f64));
-                            cx += s.step_width;
+                            cx = cx.saturating_add(sw);
                             pts.push((cx as f64, cy as f64));
                         }
+                        vertex_budget = vertex_budget.saturating_sub((draw_reps * 2) as usize);
                         if reps > draw_reps {
                             let rem = reps - draw_reps;
-                            cx += s.step_width * rem;
-                            cy += s.step_height * rem;
+                            cx = cx.saturating_add(sw.saturating_mul(rem));
+                            cy = cy.saturating_add(sh.saturating_mul(rem));
                             pts.push((cx as f64, cy as f64));
                         }
                     }
@@ -2718,14 +2746,14 @@ impl CurveEditorDialogState {
                     step_paths.push((row_idx, pts));
                 }
             }
-            if group_reps > draw_group_reps {
-                let rem_g = group_reps - draw_group_reps;
+            if group_reps > drawn_groups {
+                let rem_g = (group_reps - drawn_groups) as i64;
                 for row_idx in i..run_end {
                     let s = &self.steps[row_idx];
                     let pts_start = (cx as f64, cy as f64);
-                    let reps = s.factor.max(1) * rem_g;
-                    cx += s.step_width * reps;
-                    cy += s.step_height * reps;
+                    let reps = (s.factor.max(1) as i64).saturating_mul(rem_g);
+                    cx = cx.saturating_add((s.step_width as i64).saturating_mul(reps));
+                    cy = cy.saturating_add((s.step_height as i64).saturating_mul(reps));
                     let pts_end = (cx as f64, cy as f64);
                     min_x = min_x.min(pts_end.0);
                     max_x = max_x.max(pts_end.0);
@@ -2936,7 +2964,7 @@ impl CurveEditorDialogState {
 
         let (plot_end_dx, plot_end_dy) =
             if self.curve_form == CurveForm::UserCurve && self.active_formula.is_none() && (cx != 0 || cy != 0) {
-                (cx, cy)
+                (cx as i32, cy as i32)
             } else {
                 (self.target_dx, self.target_dy)
             };
@@ -4076,7 +4104,12 @@ fn consume_curve_text_edit_nav_keys(
     })
 }
 
-fn paint_win32_curve_titlebar(ui: &mut Ui, title: &str) -> bool {
+fn paint_win32_curve_titlebar(
+    ui: &mut Ui,
+    title: &str,
+    win_id: egui::Id,
+    default_pos: egui::Pos2,
+) -> bool {
     let w = ui.available_width().floor().max(240.0);
     let (bar_rect, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
     let painter = ui.painter();
@@ -4091,6 +4124,7 @@ fn paint_win32_curve_titlebar(ui: &mut Ui, title: &str) -> bool {
         pos2(bar_rect.right(), bar_rect.bottom() - 1.0),
     );
     let close_resp = ui.interact(close_rect, ui.id().with("curve_close_x"), Sense::click());
+    crate::ui::theme::handle_titlebar_drag(ui, win_id, bar_rect, close_rect, default_pos);
     let hov = close_resp.hovered();
     if hov {
         painter.rect_filled(close_rect, CornerRadius::ZERO, Color32::from_rgb(0xE8, 0x11, 0x23));

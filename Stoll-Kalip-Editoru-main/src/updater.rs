@@ -518,13 +518,16 @@ fn decode_json_string(json: &str, start_quote: usize) -> Result<(String, usize),
                 }
             }
         } else {
-            let ch = json[i..].chars().next().ok_or_else(|| {
-                tr_en(
-                    "Geçersiz UTF-8 JSON karakteri.",
-                    "Invalid UTF-8 JSON character.",
-                )
-                .to_string()
-            })?;
+            let ch = json
+                .get(i..)
+                .and_then(|s| s.chars().next())
+                .ok_or_else(|| {
+                    tr_en(
+                        "Geçersiz UTF-8 JSON karakteri.",
+                        "Invalid UTF-8 JSON character.",
+                    )
+                    .to_string()
+                })?;
             out.push(ch);
             i += ch.len_utf8();
         }
@@ -960,6 +963,15 @@ where
     }
 
     let (host, port, path_q, is_https) = parse_http_url(url)?;
+    let host_l = host.to_ascii_lowercase();
+    let allowed_host = host_l == "github.com" || host_l.ends_with(".githubusercontent.com");
+    if !is_https || !allowed_host {
+        return Err(if is_en() {
+            format!("Blocked unsafe update download URL: {url}")
+        } else {
+            format!("Güvensiz güncelleme indirme adresi engellendi: {url}")
+        });
+    }
     let agent = to_wide_null("Stoll-Kalip-Editoru/1.0");
     let mut h_session = unsafe {
         WinHttpOpen(
@@ -1253,15 +1265,24 @@ pub fn extract_exe_from_archive_or_raw(bytes: &[u8]) -> Result<Vec<u8>, String> 
             return match method {
                 0 => Ok(comp_slice.to_vec()),
                 8 => {
-                    let mut decoder = flate2::read::DeflateDecoder::new(comp_slice);
+                    const MAX_ZIP_EXE_BYTES: usize = 128 * 1024 * 1024;
+                    let decoder = flate2::read::DeflateDecoder::new(comp_slice);
+                    let mut limited = decoder.take((MAX_ZIP_EXE_BYTES + 1) as u64);
                     let mut out = Vec::with_capacity(uncomp_size.min(64 * 1024 * 1024));
-                    decoder.read_to_end(&mut out).map_err(|e| {
+                    limited.read_to_end(&mut out).map_err(|e| {
                         if is_en() {
                             format!("ZIP extraction error: {e}")
                         } else {
                             format!("ZIP açma hatası: {e}")
                         }
                     })?;
+                    if out.len() > MAX_ZIP_EXE_BYTES {
+                        return Err(tr_en(
+                            "ZIP içindeki dosya güvenlik sınırını (128 MB) aşıyor.",
+                            "Extracted ZIP binary exceeds safety limit (128 MB).",
+                        )
+                        .to_string());
+                    }
                     Ok(out)
                 }
                 other => Err(if is_en() {

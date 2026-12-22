@@ -672,19 +672,23 @@ mod win32_impl {
             EnumThreadWindows(tid, enum_proc, (&mut visible_hwnds as *mut Vec<Hwnd>) as isize);
         }
 
-        let Ok(mut st) = state_mutex().lock() else {
-            return;
+        let to_register: Vec<Hwnd> = {
+            let Ok(mut st) = state_mutex().lock() else {
+                return;
+            };
+            st.repaint_ctx = Some(ctx.clone());
+            // Prune closed HWNDs
+            st.registered_hwnds
+                .retain(|&h| unsafe { IsWindow(h) != 0 });
+            visible_hwnds
+                .into_iter()
+                .filter(|h| !st.registered_hwnds.contains(h))
+                .collect()
         };
-        st.repaint_ctx = Some(ctx.clone());
-        // Prune closed HWNDs
-        st.registered_hwnds
-            .retain(|&h| unsafe { IsWindow(h) != 0 });
 
         let cf = m3_modules_cf();
-        for hwnd in visible_hwnds {
-            if st.registered_hwnds.contains(&hwnd) {
-                continue;
-            }
+        let mut newly_registered = Vec::new();
+        for hwnd in to_register {
             let obj = Box::into_raw(Box::new(DropTargetObj {
                 vtbl: &VTBL,
                 ref_count: AtomicU32::new(1),
@@ -701,7 +705,16 @@ mod win32_impl {
                 // Release our initial ref (RegisterDragDrop AddRef'd on success; frees on failure)
                 release(obj);
                 if hr == S_OK {
-                    st.registered_hwnds.push(hwnd);
+                    newly_registered.push(hwnd);
+                }
+            }
+        }
+        if !newly_registered.is_empty() {
+            if let Ok(mut st) = state_mutex().lock() {
+                for hwnd in newly_registered {
+                    if !st.registered_hwnds.contains(&hwnd) {
+                        st.registered_hwnds.push(hwnd);
+                    }
                 }
             }
         }

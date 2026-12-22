@@ -427,6 +427,13 @@ pub fn validate_document(doc: &FormDocument) -> ValidationReport {
                     });
                 }
             } else if !el.left_lines.is_empty() && !el.right_lines.is_empty() {
+                let is_closed_type = matches!(
+                    el.element_type(),
+                    ElementType::BasicShape
+                        | ElementType::Neckline
+                        | ElementType::Armhole
+                        | ElementType::Hole
+                );
                 let axis_x_mm = el.offset_x_mm;
                 let half_gap_mm = if doc.header.density_x.abs() > 1e-9 {
                     (el.distance_halves as f64 * 0.5) * doc.header.density_base_mm
@@ -437,7 +444,12 @@ pub fn validate_document(doc: &FormDocument) -> ValidationReport {
                 let left_end_mm = -axis_x_mm - half_gap_mm + sum_mm_left;
                 let right_end_mm = axis_x_mm + half_gap_mm + sum_mm_right;
                 let gap_mm = right_end_mm - left_end_mm;
-                if gap_mm.abs() > 0.05 {
+                let seam_gap_ok = el.element_type() == ElementType::BasicShape
+                    && el.distance_halves > 0
+                    && el.offset_x_mm.abs() < 1e-6
+                    && sum_mm_left.abs() <= 0.05
+                    && sum_mm_right.abs() <= 0.05;
+                if is_closed_type && gap_mm.abs() > 0.05 && !seam_gap_ok {
                     report.issues.push(ValidationIssue {
                         severity: ValidationSeverity::Error,
                         element_index: ei,
@@ -472,16 +484,28 @@ pub fn validate_document(doc: &FormDocument) -> ValidationReport {
                     });
                 }
             } else if !el.left_lines.is_empty() && !el.right_lines.is_empty() {
+                let is_closed_type = matches!(
+                    el.element_type(),
+                    ElementType::BasicShape
+                        | ElementType::Neckline
+                        | ElementType::Armhole
+                        | ElementType::Hole
+                );
                 // Left starts at (-axis_x - left_gap) and ends at (-axis_x - left_gap + sum_x_left).
                 // Right starts at (+axis_x + right_gap) and ends at (+axis_x + right_gap + sum_x_right).
-                // Top closure requires left_end_x == right_end_x.
+                // Top closure requires left_end_x == right_end_x (only enforced on closed element types!).
                 let axis_x = el.offset_x_stitches.round() as i32;
                 let left_gap = el.distance_halves / 2;
                 let right_gap = el.distance_halves - left_gap;
                 let left_end_x = -axis_x - left_gap + sum_x_left;
                 let right_end_x = axis_x + right_gap + sum_x_right;
                 let gap = right_end_x - left_end_x;
-                if gap != 0 {
+                let seam_gap_ok = el.element_type() == ElementType::BasicShape
+                    && el.distance_halves > 0
+                    && el.offset_x_stitches.abs() < 1e-6
+                    && sum_x_left == 0
+                    && sum_x_right == 0;
+                if is_closed_type && gap != 0 && !seam_gap_ok {
                     report.issues.push(ValidationIssue {
                         severity: ValidationSeverity::Error,
                         element_index: ei,
@@ -504,7 +528,8 @@ pub fn validate_document(doc: &FormDocument) -> ValidationReport {
         }
 
         // 3. Element 2+ upper/lower bound check (Error 0x3557: 0 <= y_bottom && y_bottom + H_elem <= H_base)
-        if ei >= 1 && el1_height > 0 {
+        if ei >= 1 && (el1_height > 0 || !el.left_lines.is_empty() || !el.right_lines.is_empty())
+        {
             let y_off = el.offset_y_rows.round() as i32;
             if y_off < 0 || (y_off + h_left) > el1_height {
                 report.issues.push(ValidationIssue {
@@ -522,9 +547,19 @@ pub fn validate_document(doc: &FormDocument) -> ValidationReport {
             }
         }
 
-        // 4. Per-line curve StepsSum == Header and Faktor >= 1 check
+        // 4. Per-line negative height & curve StepsSum == Header and Faktor >= 1 check
         for (side_name, lines) in [("Sol", &el.left_lines), ("Sağ", &el.right_lines)] {
             for line in lines {
+                if line.rows < 0 || line.height_mm < -1e-4 {
+                    report.issues.push(ValidationIssue {
+                        severity: ValidationSeverity::Warning,
+                        element_index: ei,
+                        message: format!(
+                            "Eleman {} {} Satır {}: Negatif boy değeri (Sıra={}, {:.2} mm)",
+                            el.index, side_name, line.index, line.rows, line.height_mm
+                        ),
+                    });
+                }
                 if let Some(ref curve) = line.curve {
                     if !curve.steps.is_empty() {
                         for st in &curve.steps {
@@ -710,28 +745,31 @@ pub fn evaluate_row_errors(
     // 2. Centerline crossing check (mirrored elements)
     const TOL_MM: f64 = 0.05;
     if el.mirrored {
-        let axis_x = eg.origin_mm.x;
-        for seg in &eg.left_segments {
-            if seg.line_index < left_errs.len()
-                && seg.polyline_mm.iter().any(|p| p.x > axis_x + TOL_MM)
-            {
-                set_err(
-                    &mut left_errs[seg.line_index],
-                    "Orta ekseni geçti (Sol kenar sağ alana taştı).",
-                );
-            }
-        }
-        if el.right_lines.is_empty() {
-            right_errs = left_errs.clone();
-        } else {
-            for seg in &eg.right_segments {
-                if seg.line_index < right_errs.len()
-                    && seg.polyline_mm.iter().any(|p| p.x < axis_x - TOL_MM)
+        let neg_offset = el.offset_x_mm < -TOL_MM || el.offset_x_stitches < -0.5;
+        if !neg_offset {
+            let axis_x = eg.origin_mm.x;
+            for seg in &eg.left_segments {
+                if seg.line_index < left_errs.len()
+                    && seg.polyline_mm.iter().any(|p| p.x > axis_x + TOL_MM)
                 {
                     set_err(
-                        &mut right_errs[seg.line_index],
-                        "Orta ekseni geçti (Sağ kenar sol alana taştı).",
+                        &mut left_errs[seg.line_index],
+                        "Orta ekseni geçti (Sol kenar sağ alana taştı).",
                     );
+                }
+            }
+            if el.right_lines.is_empty() {
+                right_errs = left_errs.clone();
+            } else {
+                for seg in &eg.right_segments {
+                    if seg.line_index < right_errs.len()
+                        && seg.polyline_mm.iter().any(|p| p.x < axis_x - TOL_MM)
+                    {
+                        set_err(
+                            &mut right_errs[seg.line_index],
+                            "Orta ekseni geçti (Sağ kenar sol alana taştı).",
+                        );
+                    }
                 }
             }
         }

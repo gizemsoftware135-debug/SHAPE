@@ -129,27 +129,39 @@ fn draw_line_bgrx(
     pixels: &mut [u8],
     w: i32,
     h: i32,
-    mut x0: i32,
-    mut y0: i32,
+    x0: i32,
+    y0: i32,
     x1: i32,
     y1: i32,
     color: [u8; 4],
 ) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let mut x0 = x0.clamp(-w * 2, w * 3) as i64;
+    let mut y0 = y0.clamp(-h * 2, h * 3) as i64;
+    let x1 = x1.clamp(-w * 2, w * 3) as i64;
+    let y1 = y1.clamp(-h * 2, h * 3) as i64;
+    let w64 = w as i64;
+    let h64 = h as i64;
     let dx = (x1 - x0).abs();
-    let sx = if x0 < x1 { 1 } else { -1 };
+    let sx = if x0 < x1 { 1i64 } else { -1i64 };
     let dy = -(y1 - y0).abs();
-    let sy = if y0 < y1 { 1 } else { -1 };
+    let sy = if y0 < y1 { 1i64 } else { -1i64 };
     let mut err = dx + dy;
+    let max_steps = (dx - dy).saturating_add(4);
 
-    loop {
-        if x0 >= 0 && x0 < w && y0 >= 0 && y0 < h {
-            let idx = ((y0 * w + x0) * 4) as usize;
-            pixels[idx..idx + 4].copy_from_slice(&color);
+    for _ in 0..max_steps {
+        if x0 >= 0 && x0 < w64 && y0 >= 0 && y0 < h64 {
+            let idx = ((y0 * w64 + x0) * 4) as usize;
+            if idx + 4 <= pixels.len() {
+                pixels[idx..idx + 4].copy_from_slice(&color);
+            }
         }
         if x0 == x1 && y0 == y1 {
             break;
         }
-        let e2 = 2 * err;
+        let e2 = err.saturating_mul(2);
         if e2 >= dy {
             err += dy;
             x0 += sx;

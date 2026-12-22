@@ -12,8 +12,8 @@ pub use enums::{
     ShapeCutType, XReferenceAxis, YReferenceLine,
 };
 pub use props::{
-    BindingOffProps, ConnectPoint, ConnectionPoints, CurveData, CurveStep, ExternalLocalModule,
-    FadeOutProps, KanteChildSlot, ModuleAssignment, NarrowingProps, PointEntry, PointOffset,
-    RawSectionMeta, WideningProps,
+    BindingOffProps, ConnectPoint, ConnectionPoints, CurveData, CurveStep, DoublingMultiple,
+    DoublingRacking, DoublingSettings, ExternalLocalModule, FadeOutProps, KanteChildSlot,
+    ModuleAssignment, NarrowingProps, PointEntry, PointOffset, RawSectionMeta, WideningProps,
 };
 pub use undo::UndoStack;

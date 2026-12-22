@@ -311,6 +311,24 @@ pub fn resolve_curve_module_widths(
         .as_ref()
         .map(|w| active_module_width(&w.modules, w.for_all_structures))
         .unwrap_or(0);
+    let explicit_fw = line.fade_out.as_ref().and_then(|f| {
+        if f.no_auto_fade_out {
+            return Some(0);
+        }
+        if (0..=12).contains(&f.for_all_structures) {
+            let tid = f.for_all_structures as i32;
+            return f
+                .modules
+                .iter()
+                .find(|m| m.module_art_id == tid)
+                .map(|m| m.width.max(0));
+        }
+        f.modules
+            .iter()
+            .find(|m| m.module_art_id == 0)
+            .or_else(|| f.modules.iter().find(|m| m.module_art_id == -1))
+            .map(|m| m.width.max(0))
+    });
     let mod_fw = line
         .fade_out
         .as_ref()
@@ -320,6 +338,17 @@ pub fn resolve_curve_module_widths(
     let step_nw = step_first.map(|s| s.narrowing_width).unwrap_or(0);
     let step_ww = step_first.map(|s| s.widening_width).unwrap_or(0);
     let step_fw = step_first.map(|s| s.fade_out_width).unwrap_or(0);
+    let resolve_fw = || {
+        if let Some(fw) = explicit_fw {
+            fw
+        } else if mod_fw > 0 {
+            mod_fw
+        } else if step_fw > 0 {
+            step_fw
+        } else {
+            std_fadeout_w.max(0)
+        }
+    };
 
     match line.function {
         LineFunction::Narrowing | LineFunction::NarrowingMulti => {
@@ -330,13 +359,7 @@ pub fn resolve_curve_module_widths(
             } else {
                 std_narrow_w.max(0)
             };
-            let fw = if mod_fw > 0 {
-                mod_fw
-            } else if step_fw > 0 {
-                step_fw
-            } else {
-                std_fadeout_w.max(0)
-            };
+            let fw = resolve_fw();
             (nw, 0, fw)
         }
         LineFunction::Widening => {
@@ -347,23 +370,11 @@ pub fn resolve_curve_module_widths(
             } else {
                 std_widen_w.max(0)
             };
-            let fw = if mod_fw > 0 {
-                mod_fw
-            } else if step_fw > 0 {
-                step_fw
-            } else {
-                std_fadeout_w.max(0)
-            };
+            let fw = resolve_fw();
             (0, ww, fw)
         }
         LineFunction::FadeOut => {
-            let fw = if mod_fw > 0 {
-                mod_fw
-            } else if step_fw > 0 {
-                step_fw
-            } else {
-                std_fadeout_w.max(0)
-            };
+            let fw = resolve_fw();
             (0, 0, fw)
         }
         _ => {
@@ -379,13 +390,7 @@ pub fn resolve_curve_module_widths(
             } else {
                 step_ww
             };
-            let fw = if mod_fw > 0 {
-                mod_fw
-            } else if step_fw > 0 {
-                step_fw
-            } else {
-                std_fadeout_w.max(0)
-            };
+            let fw = resolve_fw();
             (nw, ww, fw)
         }
     }
@@ -799,7 +804,14 @@ pub fn eval_pchip_norm(u_raw: f64, control_points: &[(f64, f64)]) -> f64 {
     let mut prev_u = 0.0f64;
     let mut prev_v = 0.0f64;
     for &(cu, cv) in control_points {
-        let uu = cu.clamp(prev_u + 1e-4, 0.999);
+        if !cu.is_finite() || !cv.is_finite() {
+            continue;
+        }
+        let lo = prev_u + 1e-4;
+        if lo >= 0.999 {
+            break;
+        }
+        let uu = cu.clamp(lo, 0.999);
         let vv = cv.clamp(prev_v, 1.0);
         if uu < 0.9995 {
             pts.push((uu, vv));
@@ -1099,7 +1111,22 @@ pub fn generate_curve_steps(params: &CurveGenParams) -> Vec<CurveStep> {
     if !params.reverse_j && params.curve_form == CurveForm::Step && !pairs.is_empty() {
         let dx0 = pairs[0].0;
         pairs[0].0 = 0;
-        pairs.push((dx0, 0));
+        // Keep trailing single-system unshaped course `(0, ±1)` at the very end
+        if pairs.len() >= 2
+            && matches!(
+                params.parity_mode,
+                CourseParityMode::SingleSystemLeftOdd | CourseParityMode::SingleSystemRightEven
+            )
+            && pairs
+                .last()
+                .is_some_and(|&(ldx, ldy)| ldx == 0 && ldy.abs() == 1)
+        {
+            let tail = pairs.pop().unwrap();
+            pairs.push((dx0, 0));
+            pairs.push(tail);
+        } else {
+            pairs.push((dx0, 0));
+        }
     }
 
     compress_pairs_to_steps(
@@ -1158,11 +1185,27 @@ pub fn generate_curve_steps_with_row_multiple(
     let final_rem_x = params.total_dx - sum_x;
     let final_rem_y = params.total_dy - sum_y;
     if final_rem_x != 0 || final_rem_y != 0 {
-        if let Some(last) = pairs.last_mut() {
+        if pairs.is_empty() {
+            if params.total_dx != 0 || params.total_dy != 0 {
+                pairs.push((params.total_dx, params.total_dy));
+            }
+        } else if !params.reverse_j
+            && params.curve_form == CurveForm::Step
+            && final_rem_y != 0
+            && pairs.last().is_some_and(|&(_, ly)| ly == 0)
+        {
+            if let Some(last) = pairs.last_mut() {
+                last.0 += final_rem_x;
+            }
+            if let Some(prev_y) = pairs.iter_mut().rev().find(|(_, py)| *py != 0) {
+                prev_y.1 += final_rem_y;
+            } else {
+                let insert_at = pairs.len() - 1;
+                pairs.insert(insert_at, (0, final_rem_y));
+            }
+        } else if let Some(last) = pairs.last_mut() {
             last.0 += final_rem_x;
             last.1 += final_rem_y;
-        } else if params.total_dx != 0 || params.total_dy != 0 {
-            pairs.push((params.total_dx, params.total_dy));
         }
     }
 
@@ -1612,8 +1655,120 @@ fn calc_formula_y_driven(
     pairs
 }
 
+/// Expand `[KurvenLinie]` steps preserving per-step module widths `(dx, dy, nw, ww, fw)`.
+fn expand_curve_steps_rich(steps: &[CurveStep]) -> Vec<(i32, i32, i32, i32, i32)> {
+    let mut expanded = Vec::new();
+    let mut i = 0usize;
+    while i < steps.len() {
+        let gid = steps[i].group_tag_id;
+        if gid > 0 {
+            let start = i;
+            while i < steps.len() && steps[i].group_tag_id == gid {
+                i += 1;
+            }
+            let block = &steps[start..i];
+            let gf = block
+                .iter()
+                .map(|s| s.group_factor)
+                .find(|&f| f > 0)
+                .unwrap_or(1);
+            for _ in 0..gf {
+                for s in block {
+                    for _ in 0..s.factor.max(1) {
+                        expanded.push((
+                            s.step_width,
+                            s.step_height,
+                            s.narrowing_width,
+                            s.widening_width,
+                            s.fade_out_width,
+                        ));
+                    }
+                }
+            }
+        } else if steps[i].group_factor > 1
+            && steps
+                .get(i + 1)
+                .is_some_and(|n| n.group_tag_id == 0 && n.group_factor == 0)
+        {
+            let start = i;
+            let gf = steps[i].group_factor.max(1);
+            i += 1;
+            while i < steps.len() && steps[i].group_tag_id == 0 && steps[i].group_factor == 0 {
+                i += 1;
+            }
+            let block = &steps[start..i];
+            for _ in 0..gf {
+                for s in block {
+                    for _ in 0..s.factor.max(1) {
+                        expanded.push((
+                            s.step_width,
+                            s.step_height,
+                            s.narrowing_width,
+                            s.widening_width,
+                            s.fade_out_width,
+                        ));
+                    }
+                }
+            }
+        } else {
+            let s = &steps[i];
+            let reps = s.factor.max(1) * s.group_factor.max(1);
+            for _ in 0..reps {
+                expanded.push((
+                    s.step_width,
+                    s.step_height,
+                    s.narrowing_width,
+                    s.widening_width,
+                    s.fade_out_width,
+                ));
+            }
+            i += 1;
+        }
+    }
+    expanded
+}
+
+/// Run-length compress consecutive identical `(dx, dy, nw, ww, fw)` entries into `[KurvenLinie]` structs.
+fn compress_rich_pairs_to_steps(pairs: &[(i32, i32, i32, i32, i32)]) -> Vec<CurveStep> {
+    let mut steps: Vec<CurveStep> = Vec::new();
+    for &(dx, dy, nw, ww, fw) in pairs {
+        if dx == 0 && dy == 0 {
+            continue;
+        }
+        if let Some(last) = steps.last_mut() {
+            if last.step_width == dx
+                && last.step_height == dy
+                && last.narrowing_width == nw
+                && last.widening_width == ww
+                && last.fade_out_width == fw
+            {
+                last.factor += 1;
+                continue;
+            }
+        }
+        let idx = (steps.len() + 1) as i32;
+        steps.push(CurveStep {
+            index: idx,
+            tag_id: idx,
+            group_factor: 1,
+            group_tag_id: 0,
+            step_width: dx,
+            step_height: dy,
+            factor: 1,
+            suppress_first_y: Some(0),
+            narrowing_width: nw,
+            widening_width: ww,
+            fade_out_width: fw,
+            raw: Default::default(),
+        });
+    }
+    compress_repeating_groups(&mut steps);
+    renumber_steps(&mut steps);
+    steps
+}
+
 /// Proportionally resample a User Curve (`Kurve.Funktion = 5`) to `(new_dx, new_dy)`
-/// preserving its normalized profile, intentional `StufungHoehe == 0` bind-off steps, and module widths (Kural 10 / 49 / 54).
+/// preserving its normalized profile, intentional `StufungHoehe == 0` bind-off steps, and per-step module widths (Kural 10 / 49 / 54).
 pub fn resample_user_curve(existing: &CurveData, new_dx: i32, new_dy: i32) -> Vec<CurveStep> {
     if existing.steps.is_empty() {
         return generate_curve_steps(&CurveGenParams {
@@ -1625,11 +1780,26 @@ pub fn resample_user_curve(existing: &CurveData, new_dx: i32, new_dy: i32) -> Ve
         });
     }
 
-    let nw = existing.steps[0].narrowing_width;
-    let ww = existing.steps[0].widening_width;
-    let fw = existing.steps[0].fade_out_width;
+    let nw = existing
+        .steps
+        .iter()
+        .find(|s| s.narrowing_width > 0)
+        .map(|s| s.narrowing_width)
+        .unwrap_or(existing.steps[0].narrowing_width);
+    let ww = existing
+        .steps
+        .iter()
+        .find(|s| s.widening_width > 0)
+        .map(|s| s.widening_width)
+        .unwrap_or(existing.steps[0].widening_width);
+    let fw = existing
+        .steps
+        .iter()
+        .find(|s| s.fade_out_width > 0)
+        .map(|s| s.fade_out_width)
+        .unwrap_or(existing.steps[0].fade_out_width);
 
-    let expanded = expand_curve_steps(&existing.steps);
+    let expanded = expand_curve_steps_rich(&existing.steps);
     let (old_dx, old_dy) = curve_steps_sum(existing);
     if old_dx == 0 || old_dy == 0 || expanded.is_empty() {
         return generate_curve_steps(&CurveGenParams {
@@ -1647,12 +1817,12 @@ pub fn resample_user_curve(existing: &CurveData, new_dx: i32, new_dy: i32) -> Ve
     // Build cumulative normalized profile (u_k = x_k / old_dx, v_k = y_k / old_dy)
     let mut cum_x = 0i32;
     let mut cum_y = 0i32;
-    let mut new_pairs: Vec<(i32, i32)> = Vec::with_capacity(expanded.len());
+    let mut new_pairs: Vec<(i32, i32, i32, i32, i32)> = Vec::with_capacity(expanded.len());
     let mut prev_nx = 0i32;
     let mut prev_ny = 0i32;
     let n_steps = expanded.len();
 
-    for (idx, &(edx, edy)) in expanded.iter().enumerate() {
+    for (idx, &(edx, edy, snw, sww, sfw)) in expanded.iter().enumerate() {
         cum_x += edx;
         cum_y += edy;
         let is_last = idx + 1 == n_steps;
@@ -1672,23 +1842,23 @@ pub fn resample_user_curve(existing: &CurveData, new_dx: i32, new_dy: i32) -> Ve
         let dnx = target_nx - prev_nx;
         let dny = target_ny - prev_ny;
         if dnx != 0 || dny != 0 {
-            new_pairs.push((dnx, dny));
+            new_pairs.push((dnx, dny, snw, sww, sfw));
             prev_nx = target_nx;
             prev_ny = target_ny;
         }
     }
 
     // Guarantee exact closure
-    let sum_x: i32 = new_pairs.iter().map(|(x, _)| *x).sum();
-    let sum_y: i32 = new_pairs.iter().map(|(_, y)| *y).sum();
+    let sum_x: i32 = new_pairs.iter().map(|(x, _, _, _, _)| *x).sum();
+    let sum_y: i32 = new_pairs.iter().map(|(_, y, _, _, _)| *y).sum();
     if let Some(last) = new_pairs.last_mut() {
         last.0 += new_dx - sum_x;
         last.1 += new_dy - sum_y;
     } else if new_dx != 0 || new_dy != 0 {
-        new_pairs.push((new_dx, new_dy));
+        new_pairs.push((new_dx, new_dy, nw, ww, fw));
     }
 
-    compress_pairs_to_steps(&new_pairs, nw, ww, fw)
+    compress_rich_pairs_to_steps(&new_pairs)
 }
 
 /// Run-length compress consecutive identical `(dx, dy)` pairs into Stoll `[KurvenLinie]` structs (`Faktor >= 1`).
@@ -1736,7 +1906,17 @@ fn compress_repeating_groups(steps: &mut Vec<CurveStep>) {
     if steps.len() < 4 {
         return;
     }
-    let key = |s: &CurveStep| (s.step_width, s.step_height, s.factor);
+    let key = |s: &CurveStep| {
+        (
+            s.step_width,
+            s.step_height,
+            s.factor,
+            s.narrowing_width,
+            s.widening_width,
+            s.fade_out_width,
+            s.suppress_first_y,
+        )
+    };
     let mut out: Vec<CurveStep> = Vec::with_capacity(steps.len());
     let mut next_gid = 1i32;
     let mut i = 0usize;
@@ -2113,7 +2293,18 @@ pub fn detect_curve_formula_from_steps(
                     {
                         let mut sorted_cand = cand_deltas.clone();
                         sorted_cand.sort_unstable();
-                        if sorted_cand == sorted_actual {
+                        let mut cum_ax = 0i32;
+                        let mut cum_cx = 0i32;
+                        let mut cum_ay = 0i32;
+                        let mut cum_cy = 0i32;
+                        let cum_ok = cand_deltas.iter().zip(deltas.iter()).all(|(c, a)| {
+                            cum_cx += c.0;
+                            cum_ax += a.0;
+                            cum_cy += c.1;
+                            cum_ay += a.1;
+                            (cum_cx - cum_ax).abs() <= 2 && (cum_cy - cum_ay).abs() <= 2
+                        });
+                        if sorted_cand == sorted_actual && cum_ok {
                             return Some(DetectedCurveFormula {
                                 form,
                                 reverse_j: rev_j,
@@ -2396,5 +2587,109 @@ mod tests {
         apply_curve_to_line(&mut line, &hdr, CurveForm::Line, steps);
         assert!((line.width_mm - 10.42).abs() < 1e-6);
         assert!((line.height_mm - 30.37).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_step_single_system_and_row_multiple_preserve_geometry() {
+        // Step + SingleSystemLeftOdd keeps trailing (0, 1) at the very end
+        let steps = generate_curve_steps(&CurveGenParams {
+            curve_form: CurveForm::Step,
+            total_dx: 10,
+            total_dy: 20,
+            step_x: 2,
+            parity_mode: CourseParityMode::SingleSystemLeftOdd,
+            narrowing_width: 6,
+            ..Default::default()
+        });
+        assert_eq!(curve_steps_sum_slice(&steps), (10, 20));
+        let exp = expand_curve_steps(&steps);
+        assert_eq!(exp.last().copied(), Some((0, 1)));
+        assert_eq!(exp[exp.len() - 2].1, 0);
+
+        // May Katı >= 3 with Step curve keeps trailing step horizontal (dy == 0)
+        let (rm_steps, rem_dy) = generate_curve_steps_with_row_multiple(
+            &CurveGenParams {
+                curve_form: CurveForm::Step,
+                total_dx: 8,
+                total_dy: 20,
+                step_x: 2,
+                narrowing_width: 6,
+                ..Default::default()
+            },
+            3,
+        );
+        assert_eq!(rem_dy, 2);
+        assert_eq!(curve_steps_sum_slice(&rm_steps), (8, 20));
+        assert_eq!(rm_steps.last().unwrap().step_height, 0);
+    }
+
+    #[test]
+    fn test_resample_and_group_preserve_per_step_widths_and_manual_curve_guard() {
+        // Resample preserves widths even when step 0 is a (0, 4) lead-in with width 0
+        // and preserves mixed narrowing widths across steps
+        let existing = CurveData {
+            function: CurveForm::UserCurve.to_id(),
+            steps: vec![
+                CurveStep {
+                    index: 1,
+                    tag_id: 1,
+                    group_factor: 1,
+                    step_width: 0,
+                    step_height: 4,
+                    factor: 1,
+                    narrowing_width: 0,
+                    ..Default::default()
+                },
+                CurveStep {
+                    index: 2,
+                    tag_id: 2,
+                    group_factor: 1,
+                    step_width: 2,
+                    step_height: 4,
+                    factor: 1,
+                    narrowing_width: 6,
+                    ..Default::default()
+                },
+                CurveStep {
+                    index: 3,
+                    tag_id: 3,
+                    group_factor: 1,
+                    step_width: 2,
+                    step_height: 4,
+                    factor: 1,
+                    narrowing_width: 4,
+                    ..Default::default()
+                },
+            ],
+            raw: Default::default(),
+        };
+        let resampled = resample_user_curve(&existing, 8, 24);
+        assert_eq!(curve_steps_sum_slice(&resampled), (8, 24));
+        assert!(resampled.iter().any(|s| s.narrowing_width == 6));
+        assert!(resampled.iter().any(|s| s.narrowing_width == 4));
+
+        // compress_repeating_groups must NOT merge blocks with different module widths
+        let mut mixed = vec![
+            CurveStep { step_width: 2, step_height: 2, factor: 1, narrowing_width: 6, group_factor: 1, ..Default::default() },
+            CurveStep { step_width: 2, step_height: 4, factor: 1, narrowing_width: 6, group_factor: 1, ..Default::default() },
+            CurveStep { step_width: 2, step_height: 2, factor: 1, narrowing_width: 4, group_factor: 1, ..Default::default() },
+            CurveStep { step_width: 2, step_height: 4, factor: 1, narrowing_width: 4, group_factor: 1, ..Default::default() },
+        ];
+        compress_repeating_groups(&mut mixed);
+        assert_eq!(mixed.len(), 4);
+        assert!(mixed.iter().all(|s| s.group_tag_id == 0));
+
+        // Pass 2 must NOT misclassify a scrambled manual UserCurve with the same multiset as JCurve
+        let scrambled = vec![
+            (2, 6), (2, 2), (2, 6), (2, 2), (2, 4), (2, 2),
+            (2, 4), (2, 2), (2, 4), (2, 4), (2, 4),
+        ];
+        let manual = CurveData {
+            function: CurveForm::UserCurve.to_id(),
+            steps: compress_pairs_to_steps(&scrambled, 6, 0, 0),
+            raw: Default::default(),
+        };
+        assert_eq!(curve_steps_sum(&manual), (22, 40));
+        assert!(detect_curve_formula_from_steps(&manual, LineSide::Left, false).is_none());
     }
 }

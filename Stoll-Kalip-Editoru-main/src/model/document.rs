@@ -249,31 +249,74 @@ impl LineSegment {
     /// Ensure a child slot is registered in `child_order` when adding a new sub-section.
     pub fn ensure_child_slot(&mut self, slot: KanteChildSlot) {
         if !self.child_order.contains(&slot) {
-            // Stoll always places [Kurve] first among [Kante] sub-sections, before [Ausblenden]/[Mindern]/etc.
-            if matches!(slot, KanteChildSlot::Curve) {
-                self.child_order.insert(0, slot);
-                return;
-            }
-            // Module sections ([Ausblenden]/[Mindern]/[Zunehmen]/[Abketteln]) must precede [Punkt] and [ConnectionPoints].
-            if !matches!(
-                slot,
-                KanteChildSlot::Point(_) | KanteChildSlot::ConnectionPoints
-            ) {
-                if let Some(pos) = self.child_order.iter().position(|s| {
-                    matches!(s, KanteChildSlot::Point(_) | KanteChildSlot::ConnectionPoints)
-                }) {
-                    self.child_order.insert(pos, slot);
+            // Canonical Stoll [Kante] child section order:
+            // [Kurve] -> [Ausblenden] -> [Mindern] -> [Zunehmen] -> [Abketteln] -> [Punkt] -> [ConnectionPoints]
+            match slot {
+                KanteChildSlot::Curve => {
+                    self.child_order.insert(0, slot);
                     return;
                 }
-            } else if matches!(slot, KanteChildSlot::Point(_)) {
-                if let Some(pos) = self
-                    .child_order
-                    .iter()
-                    .position(|s| matches!(s, KanteChildSlot::ConnectionPoints))
-                {
-                    self.child_order.insert(pos, slot);
-                    return;
+                KanteChildSlot::FadeOut => {
+                    if let Some(pos) = self.child_order.iter().position(|s| {
+                        matches!(
+                            s,
+                            KanteChildSlot::Narrowing
+                                | KanteChildSlot::Widening
+                                | KanteChildSlot::BindingOff
+                                | KanteChildSlot::Point(_)
+                                | KanteChildSlot::ConnectionPoints
+                        )
+                    }) {
+                        self.child_order.insert(pos, slot);
+                        return;
+                    }
                 }
+                KanteChildSlot::Narrowing => {
+                    if let Some(pos) = self.child_order.iter().position(|s| {
+                        matches!(
+                            s,
+                            KanteChildSlot::Widening
+                                | KanteChildSlot::BindingOff
+                                | KanteChildSlot::Point(_)
+                                | KanteChildSlot::ConnectionPoints
+                        )
+                    }) {
+                        self.child_order.insert(pos, slot);
+                        return;
+                    }
+                }
+                KanteChildSlot::Widening => {
+                    if let Some(pos) = self.child_order.iter().position(|s| {
+                        matches!(
+                            s,
+                            KanteChildSlot::BindingOff
+                                | KanteChildSlot::Point(_)
+                                | KanteChildSlot::ConnectionPoints
+                        )
+                    }) {
+                        self.child_order.insert(pos, slot);
+                        return;
+                    }
+                }
+                KanteChildSlot::BindingOff => {
+                    if let Some(pos) = self.child_order.iter().position(|s| {
+                        matches!(s, KanteChildSlot::Point(_) | KanteChildSlot::ConnectionPoints)
+                    }) {
+                        self.child_order.insert(pos, slot);
+                        return;
+                    }
+                }
+                KanteChildSlot::Point(_) => {
+                    if let Some(pos) = self
+                        .child_order
+                        .iter()
+                        .position(|s| matches!(s, KanteChildSlot::ConnectionPoints))
+                    {
+                        self.child_order.insert(pos, slot);
+                        return;
+                    }
+                }
+                KanteChildSlot::ConnectionPoints => {}
             }
             self.child_order.push(slot);
         }

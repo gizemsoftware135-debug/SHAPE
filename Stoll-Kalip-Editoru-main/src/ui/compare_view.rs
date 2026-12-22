@@ -173,10 +173,10 @@ impl CompareState {
             .max(1.0);
         for layer in &mut self.layers {
             let scale = layer.doc.header.density_base_mm.max(1.0) / ref_base;
-            if let Some(dx) = density_x {
+            if let Some(dx) = density_x.filter(|v| v.is_finite() && *v > 0.0) {
                 layer.doc.header.density_x = dx * scale;
             }
-            if let Some(dy) = density_y {
+            if let Some(dy) = density_y.filter(|v| v.is_finite() && *v > 0.0) {
                 layer.doc.header.density_y = dy * scale;
             }
             recalc_document_for_density_change(&mut layer.doc);
@@ -595,9 +595,17 @@ fn layer_row_dims(layer: &CompareLayer, elem_idx: usize, row_idx: usize) -> Opti
     let line: &LineSegment = el.left_lines.get(row_idx)?;
     // If mirrored, total horizontal width across both halves for BaseLine / closing rows is 2x,
     // while per-side shaping width (reglan/omuz/yaka) is magnitude on that side.
+    let is_full_span = el.mirrored
+        && (el.is_base_line_row(stoll_kalip_editoru::model::LineSide::Left, row_idx)
+            || stoll_kalip_editoru::math::operations::closing_line_index(
+                el,
+                stoll_kalip_editoru::model::LineSide::Left,
+            ) == Some(row_idx));
+    let factor = if is_full_span { 2.0 } else { 1.0 };
+    let st_factor = if is_full_span { 2 } else { 1 };
     Some((
-        line.width_mm.abs(),
-        line.stitches.abs(),
+        line.width_mm.abs() * factor,
+        line.stitches.abs() * st_factor,
         line.height_mm,
         line.rows,
         line.function.to_id(),
@@ -1640,15 +1648,22 @@ pub fn show_compare_view(
                 cy + ((center_screen.y - sy) / scale) as f64
             };
 
-            // Light grid (every 5 cm = 50 mm, major every 10 cm = 100 mm)
-            let grid_step_mm = 50.0_f64;
+            // Dynamic light grid (scales up cleanly on zoom-out so at most ~60 lines draw per axis)
             let vis_min_x = cx - ((center_screen.x - rect.left()) / scale) as f64;
             let vis_max_x = cx + ((rect.right() - center_screen.x) / scale) as f64;
             let vis_min_y = cy - ((rect.bottom() - center_screen.y) / scale) as f64;
             let vis_max_y = cy + ((center_screen.y - rect.top()) / scale) as f64;
+            let max_span = (vis_max_x - vis_min_x)
+                .abs()
+                .max((vis_max_y - vis_min_y).abs());
+            let mut grid_step_mm = 50.0_f64;
+            while max_span.is_finite() && (max_span / grid_step_mm) > 80.0 && grid_step_mm < 10_000.0
+            {
+                grid_step_mm *= 2.0;
+            }
 
-            let gx0 = (vis_min_x / grid_step_mm).floor() as i32;
-            let gx1 = (vis_max_x / grid_step_mm).ceil() as i32;
+            let gx0 = (vis_min_x / grid_step_mm).floor().clamp(-1000.0, 1000.0) as i32;
+            let gx1 = (vis_max_x / grid_step_mm).ceil().clamp(-1000.0, 1000.0) as i32;
             for gx in gx0..=gx1 {
                 let wx = gx as f64 * grid_step_mm;
                 let sx = world_to_screen(wx, 0.0).x;
@@ -1665,8 +1680,8 @@ pub fn show_compare_view(
                 );
             }
 
-            let gy0 = (vis_min_y / grid_step_mm).floor() as i32;
-            let gy1 = (vis_max_y / grid_step_mm).ceil() as i32;
+            let gy0 = (vis_min_y / grid_step_mm).floor().clamp(-1000.0, 1000.0) as i32;
+            let gy1 = (vis_max_y / grid_step_mm).ceil().clamp(-1000.0, 1000.0) as i32;
             for gy in gy0..=gy1 {
                 let wy = gy as f64 * grid_step_mm;
                 let sy = world_to_screen(0.0, wy).y;
@@ -1692,8 +1707,13 @@ pub fn show_compare_view(
                 }
             }
 
-            // Detect nearest hovered segment `(elem_idx, line_index)` on canvas
-            let mut canvas_hovered_row: Option<(usize, usize)> = None;
+            // Detect nearest hovered segment `(elem_idx, line_index, type_ord)` on canvas
+            let base_doc_ref = compare
+                .layers
+                .get(compare.base_index)
+                .or_else(|| compare.layers.first())
+                .map(|l| &l.doc);
+            let mut canvas_hovered_row: Option<(usize, usize, Option<(ElementType, usize)>)> = None;
             if let Some(hover_pos) = resp.hover_pos() {
                 let mut best_dist = 10.0_f32;
                 for layer in &compare.layers {
@@ -1705,6 +1725,7 @@ pub fn show_compare_view(
                         if eg.hidden || compare.elem_filter.is_some_and(|f| f != ei) {
                             continue;
                         }
+                        let key = element_type_and_ordinal(&layer.doc, ei);
                         for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
                             for w in seg.polyline_mm.windows(2) {
                                 let pa = world_to_screen(w[0].x, w[0].y + y_shift);
@@ -1712,7 +1733,12 @@ pub fn show_compare_view(
                                 let d = dist_point_to_segment(hover_pos, pa, pb);
                                 if d < best_dist {
                                     best_dist = d;
-                                    canvas_hovered_row = Some((ei, seg.line_index));
+                                    let mapped_ei = key
+                                        .and_then(|(ty, ord)| {
+                                            base_doc_ref.and_then(|bd| match_element_index(bd, ty, ord))
+                                        })
+                                        .unwrap_or(ei);
+                                    canvas_hovered_row = Some((mapped_ei, seg.line_index, key));
                                 }
                             }
                         }
@@ -1720,9 +1746,16 @@ pub fn show_compare_view(
                 }
             }
 
-            let active_row_focus: Option<(usize, usize)> = frame_hovered_row
-                .or(canvas_hovered_row)
-                .or(compare.pinned_row);
+            let (active_row_focus, active_focus_key): (Option<(usize, usize)>, Option<(ElementType, usize)>) =
+                if let Some((ei, ri)) = frame_hovered_row {
+                    (Some((ei, ri)), base_doc_ref.and_then(|bd| element_type_and_ordinal(bd, ei)))
+                } else if let Some((ei, ri, k)) = canvas_hovered_row {
+                    (Some((ei, ri)), k.or_else(|| base_doc_ref.and_then(|bd| element_type_and_ordinal(bd, ei))))
+                } else if let Some((ei, ri)) = compare.pinned_row {
+                    (Some((ei, ri)), base_doc_ref.and_then(|bd| element_type_and_ordinal(bd, ei)))
+                } else {
+                    (None, None)
+                };
 
             // Draw layers (ghosts first, solid next, base/hovered on top)
             let mut draw_order: Vec<usize> = (0..compare.layers.len()).collect();
@@ -1800,7 +1833,10 @@ pub fn show_compare_view(
 
                     // Highlight focused/hovered row segment across ALL visible layers!
                     if let Some((focus_ei, focus_ri)) = active_row_focus {
-                        if focus_ei == ei {
+                        let target_ei = active_focus_key
+                            .and_then(|(ty, ord)| match_element_index(&layer.doc, ty, ord))
+                            .unwrap_or(focus_ei);
+                        if target_ei == ei {
                             let hi_stroke = Stroke::new(3.8_f32, layer.color);
                             for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
                                 if seg.line_index == focus_ri && seg.polyline_mm.len() >= 2 {
@@ -1851,7 +1887,12 @@ pub fn show_compare_view(
                             continue;
                         }
                         let y_shift = layer_y_shift_mm_for_elem(&layer.geom, compare.align, ref_top_mm, compare.elem_filter);
-                        let span_ei = compare.elem_filter.unwrap_or(0);
+                        let span_key = compare
+                            .elem_filter
+                            .and_then(|f_ei| base_doc_ref.and_then(|bd| element_type_and_ordinal(bd, f_ei)));
+                        let span_ei = span_key
+                            .and_then(|(ty, ord)| match_element_index(&layer.doc, ty, ord))
+                            .unwrap_or_else(|| compare.elem_filter.unwrap_or(0));
                         if let Some((xl, xr)) =
                             horizontal_span_at_y_mm(&layer.geom, span_ei, y_shift, wy)
                         {
@@ -1951,18 +1992,25 @@ pub fn show_compare_view(
             if let Some((focus_ei, focus_ri)) = active_row_focus {
                 let mut rows_info: Vec<(usize, f64, i32, f64, i32)> = Vec::new();
                 let mut func_lbl = String::new();
-                let el_type = compare
-                    .layers
-                    .iter()
-                    .find_map(|l| l.doc.elements.get(focus_ei).map(|e| e.element_type()))
+                let el_type = active_focus_key
+                    .map(|(ty, _)| ty)
+                    .or_else(|| {
+                        compare
+                            .layers
+                            .iter()
+                            .find_map(|l| l.doc.elements.get(focus_ei).map(|e| e.element_type()))
+                    })
                     .unwrap_or(ElementType::BasicShape);
 
                 for (idx, layer) in compare.layers.iter().enumerate() {
                     if !layer.visible {
                         continue;
                     }
+                    let target_ei = active_focus_key
+                        .and_then(|(ty, ord)| match_element_index(&layer.doc, ty, ord))
+                        .unwrap_or(focus_ei);
                     if let Some((w_mm, w_st, h_mm, h_r, fid)) =
-                        layer_row_dims(layer, focus_ei, focus_ri)
+                        layer_row_dims(layer, target_ei, focus_ri)
                     {
                         if func_lbl.is_empty() && fid != 0 {
                             func_lbl = line_function_grid_label_tr(fid).to_string();

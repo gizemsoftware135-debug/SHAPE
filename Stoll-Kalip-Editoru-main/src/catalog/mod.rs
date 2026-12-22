@@ -204,26 +204,357 @@ fn defaultform_filenames(cut_type: ShapeCutType) -> (&'static str, &'static str)
     }
 }
 
-/// Dynamically discover the active Stoll M1plus data root (`<root>\ConfigData\defaultform.shp`)
-/// without hardcoding any version number (works for `8.0.010`, `8.0.022`, `9.x`, etc.):
-/// 1. If launched from inside `...\M1plus\<ver>\bin\...`, prefer that exact `<ver>`'s data folder.
-/// 2. If `custom_defaultform` is configured inside a `ConfigData` folder, use its parent root.
-/// 3. Otherwise scan all standard M1plus roots (`D:\`, `C:\`, `E:\`, `ProgramData`, `Program Files*`)
-///    and pick the newest version directory containing `ConfigData\defaultform.shp`.
+#[cfg(windows)]
+mod win_reg {
+    use std::ffi::c_void;
+    use std::path::PathBuf;
+
+    type Hkey = *mut c_void;
+    type Lstatus = i32;
+
+    const HKEY_CURRENT_USER: Hkey = 0x8000_0001usize as Hkey;
+    const HKEY_LOCAL_MACHINE: Hkey = 0x8000_0002usize as Hkey;
+    const KEY_READ: u32 = 0x0002_0019;
+    const ERROR_SUCCESS: Lstatus = 0;
+    const REG_SZ: u32 = 1;
+    const REG_EXPAND_SZ: u32 = 2;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            hkey: Hkey,
+            sub_key: *const u16,
+            options: u32,
+            sam_desired: u32,
+            result: *mut Hkey,
+        ) -> Lstatus;
+        fn RegEnumKeyExW(
+            hkey: Hkey,
+            index: u32,
+            name: *mut u16,
+            cch_name: *mut u32,
+            reserved: *mut u32,
+            class: *mut u16,
+            cch_class: *mut u32,
+            last_write_time: *mut c_void,
+        ) -> Lstatus;
+        fn RegQueryValueExW(
+            hkey: Hkey,
+            value_name: *const u16,
+            reserved: *mut u32,
+            val_type: *mut u32,
+            data: *mut u8,
+            cb_data: *mut u32,
+        ) -> Lstatus;
+        fn RegCloseKey(hkey: Hkey) -> Lstatus;
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn open_key(root: Hkey, subkey: &str) -> Option<Hkey> {
+        let wide = to_wide(subkey);
+        let mut h: Hkey = std::ptr::null_mut();
+        let rc = unsafe { RegOpenKeyExW(root, wide.as_ptr(), 0, KEY_READ, &mut h) };
+        if rc == ERROR_SUCCESS && !h.is_null() {
+            Some(h)
+        } else {
+            None
+        }
+    }
+
+    fn enum_subkeys(hkey: Hkey) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut idx = 0u32;
+        let mut buf = [0u16; 256];
+        loop {
+            let mut len = buf.len() as u32;
+            let rc = unsafe {
+                RegEnumKeyExW(
+                    hkey,
+                    idx,
+                    buf.as_mut_ptr(),
+                    &mut len,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            if rc != ERROR_SUCCESS {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&buf[..len as usize]));
+            idx += 1;
+        }
+        out
+    }
+
+    fn query_string(hkey: Hkey, name: &str) -> Option<String> {
+        let wide = to_wide(name);
+        let mut val_type = 0u32;
+        let mut byte_len = 0u32;
+        let rc = unsafe {
+            RegQueryValueExW(
+                hkey,
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                &mut val_type,
+                std::ptr::null_mut(),
+                &mut byte_len,
+            )
+        };
+        if rc != ERROR_SUCCESS || (val_type != REG_SZ && val_type != REG_EXPAND_SZ) || byte_len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; byte_len as usize];
+        let rc2 = unsafe {
+            RegQueryValueExW(
+                hkey,
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                &mut val_type,
+                buf.as_mut_ptr(),
+                &mut byte_len,
+            )
+        };
+        if rc2 != ERROR_SUCCESS {
+            return None;
+        }
+        let u16_slice: Vec<u16> = buf[..byte_len as usize]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let trimmed = match u16_slice.iter().position(|&c| c == 0) {
+            Some(pos) => &u16_slice[..pos],
+            None => &u16_slice[..],
+        };
+        let s = String::from_utf16_lossy(trimmed).trim().trim_matches('"').to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    }
+
+    pub fn query_stoll_dirs() -> Vec<(String, Option<PathBuf>, Option<PathBuf>)> {
+        let mut out = Vec::new();
+        for (hive, key) in [
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Stoll\M1plus"),
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\Stoll\M1plus"),
+            (HKEY_CURRENT_USER, r"SOFTWARE\Stoll\M1plus"),
+        ] {
+            let Some(m1_key) = open_key(hive, key) else {
+                continue;
+            };
+            for ver in enum_subkeys(m1_key) {
+                let dir_subkey = format!(r"{ver}\Directories");
+                let Some(dir_key) = open_key(m1_key, &dir_subkey) else {
+                    continue;
+                };
+                let prog = query_string(dir_key, "MainProgramDir").map(|s| {
+                    PathBuf::from(s.trim_end_matches(['\\', '/']))
+                });
+                let data = query_string(dir_key, "MainDataDir").map(|s| {
+                    PathBuf::from(s.trim_end_matches(['\\', '/']))
+                });
+                unsafe {
+                    RegCloseKey(dir_key);
+                }
+                if prog.is_some() || data.is_some() {
+                    out.push((ver, prog, data));
+                }
+            }
+            unsafe {
+                RegCloseKey(m1_key);
+            }
+        }
+        out
+    }
+}
+
+fn is_valid_stoll_data_dir(p: &Path) -> bool {
+    p.is_dir()
+        && (p.join("ConfigData").join("defaultform.shp").is_file() || p.join("Database").is_dir())
+}
+
+/// Read version-agnostic `MainProgramDir\bin` and `MainDataDir` entries directly from
+/// Windows Registry (`HKLM\SOFTWARE\WOW6432Node\Stoll\M1plus\*\Directories`, etc.)
+/// without spawning subprocesses, sorted newest version first.
+pub fn discover_stoll_registry_dirs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut prog_items: Vec<(Vec<u32>, bool, String, PathBuf)> = Vec::new();
+    let mut data_items: Vec<(Vec<u32>, bool, String, PathBuf)> = Vec::new();
+
+    #[cfg(windows)]
+    {
+        for (ver, prog_opt, data_opt) in win_reg::query_stoll_dirs() {
+            let key = parse_m1_version_key(&ver);
+            let is_pure = !ver.is_empty() && ver.chars().all(|c| c.is_ascii_digit() || c == '.');
+            if let Some(prog) = prog_opt {
+                let bin = if prog
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("bin"))
+                {
+                    prog
+                } else {
+                    prog.join("bin")
+                };
+                if bin.is_dir() {
+                    let dup = prog_items
+                        .iter()
+                        .any(|e| e.3.to_string_lossy().eq_ignore_ascii_case(&bin.to_string_lossy()));
+                    if !dup {
+                        prog_items.push((key.clone(), is_pure, ver.clone(), bin));
+                    }
+                }
+            }
+            if let Some(data) = data_opt {
+                if is_valid_stoll_data_dir(&data) {
+                    let dup = data_items.iter().any(|e| {
+                        e.3.to_string_lossy()
+                            .eq_ignore_ascii_case(&data.to_string_lossy())
+                    });
+                    if !dup {
+                        data_items.push((key, is_pure, ver, data));
+                    }
+                }
+            }
+        }
+    }
+
+    let sort_desc = |v: &mut Vec<(Vec<u32>, bool, String, PathBuf)>| {
+        v.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| b.2.cmp(&a.2))
+        });
+    };
+    sort_desc(&mut prog_items);
+    sort_desc(&mut data_items);
+
+    (
+        prog_items.into_iter().map(|(_, _, _, p)| p).collect(),
+        data_items.into_iter().map(|(_, _, _, p)| p).collect(),
+    )
+}
+
+/// Collect candidate `...\Stoll\M1plus` base directories across:
+/// - Native Windows Registry (`HKLM`/`HKCU` `SOFTWARE\Stoll\M1plus` & `WOW6432Node\Stoll\M1plus`),
+/// - Fallback drive letters `C:` through `G:` (`Stoll\M1plus`, `Program Files (x86)\Stoll\M1plus`,
+///   `Program Files\Stoll\M1plus`, `ProgramData\Stoll\M1plus`).
+pub fn discover_all_stoll_candidate_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if p.is_dir()
+            && !roots
+                .iter()
+                .any(|e| e.to_string_lossy().eq_ignore_ascii_case(&p.to_string_lossy()))
+        {
+            roots.push(p);
+        }
+    };
+
+    let (prog_bins, data_roots) = discover_stoll_registry_dirs();
+    for p in prog_bins.into_iter().chain(data_roots) {
+        for anc in p.ancestors() {
+            if anc
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("M1plus"))
+            {
+                push_unique(anc.to_path_buf());
+                break;
+            }
+        }
+    }
+
+    for letter in b'C'..=b'G' {
+        let drive = format!("{}:\\", letter as char);
+        let drive_root = Path::new(&drive);
+        if !drive_root.exists() {
+            continue;
+        }
+        for sub in [
+            r"Stoll\M1plus",
+            r"Program Files (x86)\Stoll\M1plus",
+            r"Program Files\Stoll\M1plus",
+            r"ProgramData\Stoll\M1plus",
+        ] {
+            push_unique(drive_root.join(sub));
+        }
+    }
+
+    roots
+}
+
+fn resolve_custom_stoll_root(custom: &Path) -> Option<PathBuf> {
+    if custom.is_file() {
+        let cfg_dir = custom.parent()?;
+        if cfg_dir
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("ConfigData"))
+        {
+            return cfg_dir.parent().map(|p| p.to_path_buf());
+        }
+    } else if custom.is_dir() {
+        if custom.join("ConfigData").join("defaultform.shp").is_file()
+            || custom.join("Database").is_dir()
+        {
+            return Some(custom.to_path_buf());
+        }
+        if custom
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("ConfigData"))
+        {
+            return custom.parent().map(|p| p.to_path_buf());
+        }
+        // Check if user selected `<Drive>:\Stoll\M1plus` or `<Drive>:\Stoll`
+        for sub in [custom.to_path_buf(), custom.join("M1plus")] {
+            if let Ok(entries) = std::fs::read_dir(&sub) {
+                let mut found: Vec<(Vec<u32>, bool, String, PathBuf)> = Vec::new();
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir()
+                        && (p.join("ConfigData").join("defaultform.shp").is_file()
+                            || p.join("Database").is_dir())
+                    {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        let is_pure = !name.is_empty()
+                            && name.chars().all(|c| c.is_ascii_digit() || c == '.');
+                        found.push((parse_m1_version_key(&name), is_pure, name, p));
+                    }
+                }
+                found.sort_by(|a, b| {
+                    b.0.cmp(&a.0)
+                        .then_with(|| b.1.cmp(&a.1))
+                        .then_with(|| b.2.cmp(&a.2))
+                });
+                if let Some((_, _, _, best)) = found.into_iter().next() {
+                    return Some(best);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Dynamically discover the active Stoll M1plus data root (`<root>\ConfigData\defaultform.shp` or `Database`)
+/// without hardcoding any version number or drive letter:
+/// 1. User-configured custom path in Settings (file or folder).
+/// 2. If launched from inside `...\M1plus\<ver>\bin\...`, prefer that exact `<ver>`'s data folder.
+/// 3. Native Windows Registry `MainDataDir` (version-agnostic, <1 ms).
+/// 4. Fallback drive scan `C:`–`G:` only when Registry yields no valid data root.
 pub fn discover_stoll_data_root(custom_defaultform: Option<&Path>) -> Option<PathBuf> {
-       let base_roots = [
-        PathBuf::from(r"D:\Stoll\M1plus"),
-        PathBuf::from(r"C:\Stoll\M1plus"),
-        PathBuf::from(r"E:\Stoll\M1plus"),
-        PathBuf::from(r"F:\Stoll\M1plus"),
-        PathBuf::from(r"G:\Stoll\M1plus"),
-        PathBuf::from(r"C:\ProgramData\Stoll\M1plus"),
-        PathBuf::from(r"C:\Program Files (x86)\Stoll\M1plus"),
-        PathBuf::from(r"C:\Program Files\Stoll\M1plus"),
-    ];
+    // 1. Custom `defaultform.shp` or Stoll folder configured in Settings (highest priority)
+    if let Some(custom) = custom_defaultform {
+        if let Some(resolved) = resolve_custom_stoll_root(custom) {
+            return Some(resolved);
+        }
+    }
 
+    let (_, reg_data_roots) = discover_stoll_registry_dirs();
 
-    // 1. If running inside `...\M1plus\<version>\bin\vecformeditor.exe`, match that exact version first
+    // 2. If running inside `...\M1plus\<version>\bin\vecformeditor.exe`, match that exact version
     if let Ok(exe) = std::env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if bin_dir
@@ -231,11 +562,18 @@ pub fn discover_stoll_data_root(custom_defaultform: Option<&Path>) -> Option<Pat
                 .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("bin"))
             {
                 if let Some(ver_dir) = bin_dir.parent() {
-                    if ver_dir.join("ConfigData").join("defaultform.shp").is_file() {
+                    if is_valid_stoll_data_dir(ver_dir) {
                         return Some(ver_dir.to_path_buf());
                     }
                     if let Some(ver_name) = ver_dir.file_name() {
-                        for root in &base_roots {
+                        for data_root in &reg_data_roots {
+                            if data_root.file_name().is_some_and(|n| n == ver_name)
+                                && is_valid_stoll_data_dir(data_root)
+                            {
+                                return Some(data_root.clone());
+                            }
+                        }
+                        for root in discover_all_stoll_candidate_roots() {
                             let cand = root.join(ver_name);
                             if cand.join("ConfigData").join("defaultform.shp").is_file() {
                                 return Some(cand);
@@ -247,30 +585,19 @@ pub fn discover_stoll_data_root(custom_defaultform: Option<&Path>) -> Option<Pat
         }
     }
 
-    // 2. Custom `defaultform.shp` configured in Settings
-    if let Some(custom) = custom_defaultform {
-        if custom.is_file() {
-            if let Some(cfg_dir) = custom.parent() {
-                if cfg_dir
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("ConfigData"))
-                {
-                    if let Some(root) = cfg_dir.parent() {
-                        return Some(root.to_path_buf());
-                    }
-                }
-            }
-        }
+    // 3. Fast path: native Registry `MainDataDir` (already sorted newest version first)
+    if let Some(first_reg) = reg_data_roots.into_iter().next() {
+        return Some(first_reg);
     }
 
-    // 3. Dynamically scan all version subdirectories under standard M1plus roots, newest first
-    // (preferring pure version directories like `8.0.010` over suffixed editions like `8.0.010EE`).
+    // 4. Fallback: scan version subdirectories across C:..G:, newest first
+    let base_roots = discover_all_stoll_candidate_roots();
     let mut found: Vec<(Vec<u32>, bool, String, PathBuf)> = Vec::new();
     for root in &base_roots {
         if let Ok(entries) = std::fs::read_dir(root) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() && path.join("ConfigData").join("defaultform.shp").is_file() {
+                if is_valid_stoll_data_dir(&path) {
                     let name = entry.file_name().to_string_lossy().into_owned();
                     let is_pure_ver =
                         !name.is_empty() && name.chars().all(|c| c.is_ascii_digit() || c == '.');
@@ -278,7 +605,7 @@ pub fn discover_stoll_data_root(custom_defaultform: Option<&Path>) -> Option<Pat
                 }
             }
         }
-        if root.join("ConfigData").join("defaultform.shp").is_file() {
+        if is_valid_stoll_data_dir(root) {
             found.push((Vec::new(), false, String::new(), root.clone()));
         }
     }
@@ -292,11 +619,30 @@ pub fn discover_stoll_data_root(custom_defaultform: Option<&Path>) -> Option<Pat
 }
 
 impl StollCatalog {
-    /// Auto-detect local Stoll M1plus data directory (`ConfigData` + `Database\Module\new`)
-    /// across any installed M1plus version, falling back cleanly to embedded built-in presets/modules.
+    /// Auto-detect local Stoll M1plus data directory (`ConfigData` + `Database\Module\new`),
+    /// reusing a previously cached root when valid so startup does zero Registry/drive scanning.
     pub fn load_with_autodetect() -> Self {
         let settings = UserSettings::load();
-        let found = discover_stoll_data_root(settings.custom_stoll_defaultform_path.as_deref());
+        Self::load_with_cached_root(
+            settings.custom_stoll_defaultform_path.as_deref(),
+            settings.cached_stoll_data_root.as_deref(),
+        )
+    }
+
+    /// Load catalog using explicit custom path first, then persisted cached root (0 scans),
+    /// and only running native Registry / `C:`–`G:` discovery when neither is valid.
+    pub fn load_with_cached_root(
+        custom_defaultform: Option<&Path>,
+        cached_data_root: Option<&Path>,
+    ) -> Self {
+        let resolved_custom = custom_defaultform.and_then(resolve_custom_stoll_root);
+        let found = if resolved_custom.is_some() {
+            resolved_custom
+        } else if let Some(cached) = cached_data_root.filter(|p| is_valid_stoll_data_dir(p)) {
+            Some(cached.to_path_buf())
+        } else {
+            discover_stoll_data_root(custom_defaultform)
+        };
         Self::load_from_root(found.as_deref(), ShapeCutType::Standard)
     }
 
@@ -529,18 +875,47 @@ impl StollCatalog {
 
         match save_file(&doc, user_shp_path) {
             Ok(()) => {
-                self.reload_user_presets_from(user_shp_path);
+                if user_shp_path == self.active_user_template_shp_path() {
+                    self.reload_for_cut_type(self.active_cut_type);
+                } else {
+                    self.reload_user_presets_from(user_shp_path);
+                }
                 Ok(self.user_presets.len().saturating_sub(1))
             }
             Err(primary_err) => {
                 // If M1plus ConfigData is read-only (e.g. under Program Files without admin rights),
-                // fall back gracefully to %APPDATA%\kalipeditor\defaultform_user.shp.
+                // merge the new preset into %APPDATA%\kalipeditor\defaultform_user.shp instead of overwriting it.
                 let fallback = UserSettings::user_template_shp_path();
                 if fallback != user_shp_path {
                     if let Some(parent) = fallback.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    save_file(&doc, &fallback).map_err(|e| {
+                    let mut fb_doc = if fallback.exists() {
+                        load_file(&fallback).map_err(|e| {
+                            format!(
+                                "Yedek özel şablon dosyası okunamadığı için üzerine yazılmadı ({}): {e}",
+                                fallback.display()
+                            )
+                        })?
+                    } else {
+                        let mut d = FormDocument::new_default_template();
+                        d.header.name = "Default Form".to_string();
+                        d
+                    };
+                    if fb_doc.elements.is_empty() {
+                        fb_doc = FormDocument::new_default_template();
+                        fb_doc.header.name = "Default Form".to_string();
+                    }
+                    if let Some(new_tpl) = doc.elements[0].left_lines.last().cloned() {
+                        let fb_el = &mut fb_doc.elements[0];
+                        fb_el.mirrored = false;
+                        fb_el.has_left_lines_section = true;
+                        let mut t = new_tpl;
+                        t.tag_id = fb_doc.next_line_tag_id();
+                        fb_doc.elements[0].left_lines.push(t);
+                        fb_doc.elements[0].renumber_lines(LineSide::Left);
+                    }
+                    save_file(&fb_doc, &fallback).map_err(|e| {
                         format!(
                             "Özel şablon kaydedilemedi ({primary_err}; yedek konum hatası: {e})"
                         )
@@ -557,8 +932,30 @@ impl StollCatalog {
     /// Delete a custom user preset at `idx` from the active `defaultform_user.shp`
     /// (Stoll `ConfigData` when installed, `%APPDATA%` when standalone) and reload `user_presets`.
     pub fn delete_user_preset(&mut self, idx: usize) -> Result<(), String> {
-        let path = self.active_user_template_shp_path();
-        self.delete_user_preset_from(&path, idx)
+        let primary = self.active_user_template_shp_path();
+        let primary_count = if primary.exists() {
+            load_file(&primary)
+                .ok()
+                .and_then(|d| d.elements.first().map(|e| e.left_lines.len()))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        if idx < primary_count {
+            self.delete_user_preset_from(&primary, idx)
+        } else {
+            let fallback = UserSettings::user_template_shp_path();
+            if fallback != primary && fallback.exists() {
+                let fb_idx = idx.saturating_sub(primary_count);
+                let res = self.delete_user_preset_from(&fallback, fb_idx);
+                if res.is_ok() {
+                    self.reload_for_cut_type(self.active_cut_type);
+                }
+                res
+            } else {
+                self.delete_user_preset_from(&primary, idx)
+            }
+        }
     }
 
     /// Delete a custom user preset at `idx` from an explicit `.shp` path.
@@ -606,7 +1003,11 @@ impl StollCatalog {
 
         save_file(&doc, user_shp_path)
             .map_err(|e| format!("Özel şablon güncellenemedi: {e}"))?;
-        self.reload_user_presets_from(user_shp_path);
+        if user_shp_path == self.active_user_template_shp_path() {
+            self.reload_for_cut_type(self.active_cut_type);
+        } else {
+            self.reload_user_presets_from(user_shp_path);
+        }
         Ok(())
     }
 

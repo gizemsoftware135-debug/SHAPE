@@ -904,6 +904,8 @@ fn test_5_fixes_axis_geometry_row1_closing_none_and_settings_bundle() {
         show_detail_columns: true,
         sign_mode_knitting: true,
         custom_stoll_defaultform_path: Some(Path::new(r"D:\Stoll\M1plus\8.0.010\ConfigData\defaultform.shp").to_path_buf()),
+        cached_stoll_data_root: Some(Path::new(r"D:\Stoll\M1plus\8.0.010").to_path_buf()),
+        cached_m1_bin_dir: Some(Path::new(r"C:\Program Files (x86)\Stoll\M1plus\8.0.010\bin").to_path_buf()),
         window_x: Some(-1800),
         window_y: Some(120),
         window_w: Some(1400),
@@ -918,6 +920,9 @@ fn test_5_fixes_axis_geometry_row1_closing_none_and_settings_bundle() {
         m1_prompt_skip_version: None,
         ui_theme: stoll_kalip_editoru::catalog::UiTheme::Modern,
         language: stoll_kalip_editoru::i18n::LangPreference::En,
+        default_doubling_multiple: 2,
+        default_doubling_spread: false,
+        default_doubling_seq: true,
     };
     let ini_path = src_dir.join("settings.ini");
     settings.save_to_path(&ini_path).unwrap();
@@ -3210,6 +3215,447 @@ fn test_curve_row_multiple_and_formula_matrix_exact_closure() {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_kw_funktion_9_roundtrip_and_duplicate_subsection_dedup() {
+    let mut text = String::new();
+    text.push_str("[Form] = 0\r\n");
+    text.push_str("Name = KWTest\r\n");
+    text.push_str("Version = M1 SHX-Version 0.36\r\n");
+    text.push_str("SchnittArt = 0\r\n");
+    text.push_str("EingabeFormat = Raster\r\n");
+    text.push_str("MaschenDichteX = 30.00\r\n");
+    text.push_str("MaschenDichteY = 30.00\r\n");
+    text.push_str("[Element] = 1\r\n");
+    text.push_str("ArtTagId = 1\r\n");
+    text.push_str("Gespiegelt = 0\r\n");
+    text.push_str("[LinienLinks]\r\n");
+    text.push_str("[Kante] = 1\r\n");
+    text.push_str("TagID = 1\r\n");
+    text.push_str("Breite = 0.00\r\n");
+    text.push_str("Höhe = 66.67\r\n");
+    text.push_str("NadelZahl = 0\r\n");
+    text.push_str("Reihen = 32\r\n");
+    text.push_str("Funktion = 9\r\n");
+    text.push_str("[Ausblenden]\r\n");
+    text.push_str("ModulFarbeVerwenden = nein\r\n");
+    text.push_str("FuerAlleStrickarten = 0\r\n");
+    text.push_str("OffsetX = 0\r\n");
+    text.push_str("FillOffsetX = 0\r\n");
+    text.push_str("FillOffsetY = 0\r\n");
+    text.push_str("[Ausblenden]\r\n");
+    text.push_str("ModulFarbeVerwenden = nein\r\n");
+    text.push_str("FuerAlleStrickarten = 0\r\n");
+    text.push_str("OffsetX = 0\r\n");
+    text.push_str("FillOffsetX = 0\r\n");
+    text.push_str("FillOffsetY = 0\r\n");
+    text.push_str("[LinienRechts]\r\n");
+
+    let doc = stoll_kalip_editoru::io::parser::parse_form_text(
+        &text,
+        stoll_kalip_editoru::model::OlePreservedStreams::default(),
+    )
+    .expect("parse KW Funktion=9");
+    assert_eq!(
+        doc.elements[0].left_lines[0].function,
+        LineFunction::ConnectionPoint
+    );
+    let out = serialize_form_text(&doc);
+    assert!(
+        out.contains("Funktion = 9"),
+        "Funktion = 9 must be preserved verbatim on save:\n{out}"
+    );
+    assert_eq!(
+        out.matches("[Ausblenden]").count(),
+        1,
+        "Duplicate [Ausblenden] must not be emitted twice:\n{out}"
+    );
+}
+
+#[test]
+fn test_real_stoll_corpus_roundtrip_all_files() {
+    let root = Path::new(r"D:\Stoll\M1plus\8.0.010");
+    if !root.exists() {
+        return;
+    }
+
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("shp") || ext.eq_ignore_ascii_case("shv"))
+                {
+                    out.push(p);
+                }
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    files.sort();
+    assert!(!files.is_empty(), "Expected Stoll .shp/.shv files under {:?}", root);
+
+    let mut ok_count = 0usize;
+    let mut fn9_count = 0usize;
+    let mut errors = Vec::new();
+
+    for path in &files {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                errors.push(format!("{}: read error: {e}", path.display()));
+                continue;
+            }
+        };
+        let doc = match load_from_bytes(&bytes) {
+            Ok(d) => d,
+            Err(e) => {
+                errors.push(format!("{}: load error: {e}", path.display()));
+                continue;
+            }
+        };
+        let fn9_before: usize = doc
+            .elements
+            .iter()
+            .flat_map(|el| el.left_lines.iter().chain(el.right_lines.iter()))
+            .filter(|l| l.function == LineFunction::ConnectionPoint)
+            .count();
+        fn9_count += fn9_before;
+
+        let saved = match save_to_bytes(&doc) {
+            Ok(b) => b,
+            Err(e) => {
+                errors.push(format!("{}: save error: {e}", path.display()));
+                continue;
+            }
+        };
+        let reloaded = match load_from_bytes(&saved) {
+            Ok(d) => d,
+            Err(e) => {
+                errors.push(format!("{}: reload error: {e}", path.display()));
+                continue;
+            }
+        };
+        let fn9_after: usize = reloaded
+            .elements
+            .iter()
+            .flat_map(|el| el.left_lines.iter().chain(el.right_lines.iter()))
+            .filter(|l| l.function == LineFunction::ConnectionPoint)
+            .count();
+        if fn9_before != fn9_after {
+            errors.push(format!(
+                "{}: Funktion=9 count changed {fn9_before} -> {fn9_after}",
+                path.display()
+            ));
+        }
+        ok_count += 1;
+    }
+
+    assert!(
+        errors.is_empty(),
+        "Stoll corpus roundtrip errors ({}/{} ok):\n{}",
+        ok_count,
+        files.len(),
+        errors.join("\n")
+    );
+    assert!(ok_count >= 400, "Expected >=400 corpus files, got {ok_count}");
+    assert!(fn9_count > 0, "Expected real K&W Funktion=9 lines in corpus");
+}
+
+#[test]
+fn test_v117_to_v190_full_feature_verification() {
+    use stoll_kalip_editoru::math::{
+        apply_standard_preset_to_line, can_use_doubling_margins, compose_comment_with_np_names,
+        duplicate_element, extract_np_names, sync_np_name_across_matching_lines,
+        transliterate_turkish_to_ascii, visible_line_comment,
+    };
+    use stoll_kalip_editoru::model::{
+        DoublingMultiple, DoublingRacking, DoublingSettings, FadeOutProps, ModuleAssignment,
+        NarrowingProps,
+    };
+
+    // 1. Turkish transliteration + NP name sync across matching (NP index, value) lines + .shp roundtrip
+    assert_eq!(
+        transliterate_turkish_to_ascii("Reglan örgü çığışÜÖÇĞŞİ"),
+        "Reglan orgu cigisUOCGSI"
+    );
+    let mut doc = FormDocument::new_default_template();
+    let _ = append_line(&mut doc, 0, LineSide::Left);
+    let _ = append_line(&mut doc, 0, LineSide::Left);
+    let _ = append_line(&mut doc, 0, LineSide::Left);
+    // Row 1 and Row 2 both use NP9 = 12.7 with old name "Kenar yan NPJ"
+    for r in [1usize, 2usize] {
+        let l = &mut doc.elements[0].left_lines[r];
+        l.rows = 40;
+        l.stitches = 0;
+        l.ml_np_front_index = 9;
+        l.ml_np_front = 1270;
+        l.ml_width = 10;
+        l.comment = compose_comment_with_np_names("CMS >6<", "Kenar yan NPJ", "");
+    }
+    sync_mirrored_right_lines(&mut doc, 0);
+    // User renames NP9 on Row 1 to "reglan örgü ayarı" -> Row 2 and Right side must sync automatically!
+    sync_np_name_across_matching_lines(&mut doc, 9, 1270, "reglan örgü ayarı");
+    for r in [1usize, 2usize] {
+        let (vis_l, f_l, _) = extract_np_names(&doc.elements[0].left_lines[r].comment);
+        let (vis_r, f_r, _) = extract_np_names(&doc.elements[0].right_lines[r].comment);
+        assert_eq!(vis_l, "CMS >6<");
+        assert_eq!(vis_r, "CMS >6<");
+        assert_eq!(f_l, "reglan orgu ayari");
+        assert_eq!(f_r, "reglan orgu ayari");
+        assert_eq!(visible_line_comment(&doc.elements[0].left_lines[r].comment), "CMS >6<");
+    }
+    // Roundtrip through full .shp serializer/parser
+    let text = serialize_form_text(&doc);
+    let reloaded = stoll_kalip_editoru::io::parser::parse_form_text(&text, Default::default()).unwrap();
+    let (vis_rt, f_rt, _) = extract_np_names(&reloaded.elements[0].left_lines[2].comment);
+    assert_eq!(vis_rt, "CMS >6<");
+    assert_eq!(f_rt, "reglan orgu ayari");
+    assert_eq!(reloaded.elements[0].left_lines[2].ml_np_front_index, 9);
+    assert_eq!(reloaded.elements[0].left_lines[2].ml_np_front, 1270);
+    assert_eq!(reloaded.elements[0].left_lines[2].ml_width, 10);
+
+    // 2. apply_standard_preset_to_line preserves target visible comment while adopting NP names
+    let mut dst = LineSegment::default();
+    dst.comment = "Hedef satır notu".to_string();
+    apply_standard_preset_to_line(&mut dst, &doc.elements[0].left_lines[1]);
+    let (d_vis, d_f, _) = extract_np_names(&dst.comment);
+    assert_eq!(d_vis, "Hedef satır notu");
+    assert_eq!(d_f, "reglan orgu ayari");
+    assert_eq!(dst.ml_np_front_index, 9);
+
+    // 3. Soldan/Sağdan margins allowed even when [Ausblenden] already has default [ModuleArt]
+    let mut dbl_line = LineSegment::default();
+    dbl_line.function = LineFunction::Narrowing;
+    let mut nr = NarrowingProps::default();
+    nr.stitch_count = DoublingSettings {
+        racking: DoublingRacking::Auto1,
+        multiple: DoublingMultiple::Even,
+        center_out: true,
+        shift: 1,
+    }
+    .encode_to_stitch_count();
+    let mut ma = ModuleAssignment::default();
+    ma.fair_isle_status = 1;
+    nr.modules.push(ma);
+    dbl_line.narrowing = Some(nr);
+    let mut fo = FadeOutProps::default();
+    fo.modules.push(ModuleAssignment::default());
+    fo.offset_x = DoublingSettings::pack_margins(11, 14);
+    dbl_line.fade_out = Some(fo);
+    assert!(can_use_doubling_margins(&dbl_line));
+    assert_eq!(
+        DoublingSettings::unpack_margins(dbl_line.fade_out.as_ref().unwrap().offset_x),
+        (11, 14)
+    );
+
+    // 4. Duplicate element refuses BasicShape (0), allows Neckline
+    assert!(duplicate_element(&mut doc, 0).is_none());
+    let neck_idx = add_element(&mut doc, ElementType::Neckline, None);
+    let dup_idx = duplicate_element(&mut doc, neck_idx);
+    assert!(dup_idx.is_some());
+}
+
+#[test]
+fn v2_audit_regression_explicit_fadeout_zero_vneck_validation_and_meta() {
+    use stoll_kalip_editoru::math::{
+        clear_doubling_margins_always, resolve_curve_module_widths, sync_curve_fade_out_width,
+        validate_document,
+    };
+    use stoll_kalip_editoru::model::{
+        compute_curve_steps_hash, CurveData, CurveEditorMeta, CurveStep, FadeOutProps,
+        ModuleAssignment, PointEntry, PointOffset,
+    };
+
+    // 1. Explicit [Ausblenden] Breite = 0 (like Yeni2.shp rows 5 & 8) must NOT fall back to 1
+    let mut curve_line = LineSegment {
+        function: LineFunction::FadeOut,
+        stitches: -10,
+        rows: 20,
+        fade_out: Some(FadeOutProps {
+            no_auto_fade_out: false,
+            for_all_structures: 0,
+            modules: vec![
+                ModuleAssignment {
+                    module_art_id: 0,
+                    width: 0,
+                    ..ModuleAssignment::default()
+                },
+                ModuleAssignment {
+                    module_art_id: 1,
+                    width: 1,
+                    ..ModuleAssignment::default()
+                },
+            ],
+            ..FadeOutProps::default()
+        }),
+        curve: Some(CurveData {
+            function: 3,
+            steps: vec![CurveStep {
+                index: 1,
+                step_width: -2,
+                step_height: 4,
+                fade_out_width: 1,
+                factor: 5,
+                ..CurveStep::default()
+            }],
+            ..CurveData::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(resolve_curve_module_widths(&curve_line, 6, 1, 1), (0, 0, 0));
+    sync_curve_fade_out_width(&mut curve_line);
+    assert_eq!(curve_line.curve.as_ref().unwrap().steps[0].fade_out_width, 0);
+
+    // 2. clear_doubling_margins_always cleans offset_x even AFTER leaving NarrowingMulti
+    let mut dbl = LineSegment {
+        function: LineFunction::Narrowing,
+        fade_out: Some(FadeOutProps {
+            offset_x: 0x0503,
+            modules: vec![ModuleAssignment::default()],
+            ..FadeOutProps::default()
+        }),
+        ..Default::default()
+    };
+    clear_doubling_margins_always(&mut dbl);
+    assert_eq!(dbl.fade_out.as_ref().unwrap().offset_x, 0);
+
+    // 3. Mirrored V-neck (punkt_art_tag_id == 3) shares positive PunktTagId & keeps Right modules empty
+    let mut doc = FormDocument::new_default_template();
+    let _ = append_line(&mut doc, 0, LineSide::Left);
+    let _ = append_line(&mut doc, 0, LineSide::Left);
+    doc.elements[0].left_lines[1].rows = 30;
+    doc.elements[0].left_lines[1].stitches = 10;
+    doc.elements[0].left_lines[1].points.push(PointEntry {
+        index: 0,
+        punkt_tag_id: 0, // unallocated initially!
+        punkt_art_tag_id: 3,
+        offsets: vec![PointOffset {
+            index: 0,
+            x: 2,
+            y: 0,
+            raw: Default::default(),
+        }],
+        modules: vec![ModuleAssignment {
+            module_art_id: 0,
+            id: "{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}".to_string(),
+            ..ModuleAssignment::default()
+        }],
+        ..Default::default()
+    });
+    sync_mirrored_right_lines(&mut doc, 0);
+    let lp_tid = doc.elements[0].left_lines[1].points[0].punkt_tag_id;
+    let rp = &doc.elements[0].right_lines[1].points[0];
+    assert!(lp_tid > 0);
+    assert_eq!(rp.punkt_tag_id, lp_tid);
+    assert!(rp.modules.is_empty());
+    assert_eq!(rp.offsets[0].x, -2);
+
+    // 4. Negative Boy is permitted in Stoll and emits a Warning (not a save-time Error)
+    doc.elements[0].left_lines[1].rows = -10;
+    doc.elements[0].left_lines[1].height_mm = -20.0;
+    let rep_neg = validate_document(&doc);
+    assert!(rep_neg.errors().all(|i| !i.message.contains("Negatif boy")));
+    assert!(rep_neg.issues.iter().any(|i| i.severity == stoll_kalip_editoru::math::ValidationSeverity::Warning && i.message.contains("Negatif boy")));
+
+    // 4b. apply_standard_preset_to_line preserves Reglan M doubling settings & margins when preset isn't doubling
+    let mut dbl_line = LineSegment::default();
+    dbl_line.function = LineFunction::NarrowingMulti;
+    dbl_line.user_set_function = true;
+    dbl_line.narrowing = Some(NarrowingProps {
+        stitch_count: 34, // Auto1, Odd, spread=1, shift=0
+        modules: vec![ModuleAssignment {
+            module_art_id: 0,
+            fair_isle_status: 1,
+            width: 6,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    dbl_line.fade_out = Some(FadeOutProps {
+        offset_x: stoll_kalip_editoru::model::DoublingSettings::pack_margins(8, 10),
+        ..Default::default()
+    });
+    let plain_preset = LineSegment {
+        function: LineFunction::None,
+        fade_out: Some(FadeOutProps {
+            offset_x: 0,
+            modules: vec![ModuleAssignment {
+                module_art_id: 0,
+                width: 4,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    apply_standard_preset_to_line(&mut dbl_line, &plain_preset);
+    assert_eq!(dbl_line.function, LineFunction::NarrowingMulti);
+    assert_eq!(dbl_line.narrowing.as_ref().unwrap().stitch_count, 34);
+    assert_eq!(
+        dbl_line.fade_out.as_ref().unwrap().offset_x,
+        stoll_kalip_editoru::model::DoublingSettings::pack_margins(8, 10)
+    );
+    assert_eq!(dbl_line.fade_out.as_ref().unwrap().modules[0].width, 4);
+
+    // 5. Empty secondary element skipped in serialized Form also skips/renumbers meta E{ser_ei}
+    let empty_idx = add_element(&mut doc, ElementType::Neckline, None);
+    doc.elements[empty_idx].left_lines.clear();
+    doc.elements[empty_idx].right_lines.clear();
+    doc.elements[empty_idx].left_points.clear();
+    doc.elements[empty_idx].right_points.clear();
+    let arm_idx = add_element(&mut doc, ElementType::Armhole, None);
+    let _ = append_line(&mut doc, arm_idx, LineSide::Left);
+    let steps = vec![CurveStep {
+        index: 1,
+        tag_id: 1,
+        step_width: -1,
+        step_height: 2,
+        factor: 1,
+        ..Default::default()
+    }];
+    let hash = compute_curve_steps_hash(&steps);
+    doc.elements[arm_idx].left_lines[0].curve = Some(CurveData {
+        function: 3,
+        steps,
+        ..Default::default()
+    });
+    doc.elements[arm_idx].left_lines[0].curve_meta = Some(CurveEditorMeta {
+        form: CurveForm::UserCurve,
+        reverse_j: false,
+        drive_by_height: false,
+        step_x_mag: 1,
+        step_y_mag: 2,
+        even_courses: false,
+        row_multiple: 1,
+        single_system: false,
+        min_step_height: 1,
+        j_depth: 50,
+        control_points: Vec::new(),
+        steps_hash: hash,
+    });
+    let ole_bytes = save_to_bytes(&doc).unwrap();
+    let reloaded = load_from_bytes(&ole_bytes).unwrap();
+    assert_eq!(reloaded.elements.len(), 2);
+    assert!(reloaded.elements[1].left_lines[0].curve_meta.is_some());
+
+    // Verify Yeni2.shp explicitly if present on developer desktop
+    let yeni2_path = std::path::Path::new(r"C:\Users\gokha\Desktop\dabling\test\Yeni2.shp");
+    if yeni2_path.is_file() {
+        let yeni2 = load_file(yeni2_path).unwrap();
+        for row_idx in [4usize, 7usize] {
+            if let Some(l) = yeni2.elements[0].left_lines.get(row_idx) {
+                assert_eq!(resolve_curve_module_widths(l, 6, 1, 1).2, 0);
             }
         }
     }

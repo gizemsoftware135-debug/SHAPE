@@ -157,8 +157,11 @@ pub enum LineFunction {
     Gore = 5,
     /// 8 - Temel (Basis / Base start line)
     BaseLine = 8,
-    /// 9 - Reglan M (Mindern M / Multi-step narrowing)
-    NarrowingMulti = 9,
+    /// 9 - Bağlantı (K&W ConnectionPoints edge — preserved verbatim as `Funktion = 9` on roundtrip!)
+    ConnectionPoint = 9,
+    /// Internal UI pseudo-ID for Reglan M (Mindern M / Multi-step narrowing).
+    /// Serialized to Stoll `.shp` as `Funktion = 1` + `FairIsleStatus ∈ {1, 2}`.
+    NarrowingMulti = 100,
 }
 
 impl LineFunction {
@@ -171,7 +174,8 @@ impl LineFunction {
             4 => Self::FadeOut,
             5 => Self::Gore,
             8 => Self::BaseLine,
-            9 => Self::NarrowingMulti,
+            9 => Self::ConnectionPoint,
+            100 => Self::NarrowingMulti,
             _ => Self::None,
         }
     }
@@ -189,6 +193,7 @@ impl LineFunction {
             Self::FadeOut => "Kenar düzeltimi",
             Self::Gore => "Tiktak",
             Self::BaseLine => "Temel",
+            Self::ConnectionPoint => "Bağlantı",
             Self::NarrowingMulti => "Reglan M",
         }
     }

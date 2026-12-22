@@ -90,57 +90,75 @@ fn classify_m1_bin(bin_dir: &Path, current_sig: Option<(u64, u64)>) -> Option<M1
     })
 }
 
-/// Scan standard Stoll M1plus installation roots (plus any custom M1plus path)
-/// for `bin\vecformeditor.exe`, sorted newest version first.
-pub fn discover_m1_installations(custom_defaultform: Option<&Path>) -> Vec<M1Installation> {
-      let mut candidate_roots: Vec<PathBuf> = vec![
-        PathBuf::from(r"C:\Program Files (x86)\Stoll\M1plus"),
-        PathBuf::from(r"C:\Program Files\Stoll\M1plus"),
-        PathBuf::from(r"D:\Stoll\M1plus"),
-        PathBuf::from(r"E:\Stoll\M1plus"),
-        PathBuf::from(r"F:\Stoll\M1plus"),
-        PathBuf::from(r"G:\Stoll\M1plus"),
-    ];
-    if let Some(p) = custom_defaultform {
-        for anc in p.ancestors() {
-            if anc
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("M1plus"))
-            {
-                candidate_roots.push(anc.to_path_buf());
-                break;
-            }
-        }
-    }
-
+/// Scan Stoll M1plus installation `bin\vecformeditor.exe` entries, preferring a cached `bin_dir`
+/// and native Windows Registry `MainProgramDir\bin` entries before falling back to `C:`–`G:`.
+pub fn discover_m1_installations_fast(
+    custom_defaultform: Option<&Path>,
+    cached_m1_bin_dir: Option<&Path>,
+) -> Vec<M1Installation> {
     let current_exe = std::env::current_exe().ok();
     let current_sig = current_exe.as_deref().and_then(file_fnv1a);
 
     let mut seen_bins: Vec<PathBuf> = Vec::new();
     let mut out: Vec<M1Installation> = Vec::new();
 
-    for root in candidate_roots {
-        let Ok(entries) = std::fs::read_dir(&root) else {
-            continue;
+    let try_bin = |bin_dir: PathBuf,
+                   seen_bins: &mut Vec<PathBuf>,
+                   out: &mut Vec<M1Installation>| {
+        if !bin_dir.is_dir() || !bin_dir.join("vecformeditor.exe").is_file() {
+            return;
+        }
+        let norm = bin_dir
+            .canonicalize()
+            .unwrap_or_else(|_| bin_dir.clone());
+        if seen_bins.iter().any(|b| b == &norm) {
+            return;
+        }
+        seen_bins.push(norm);
+        if let Some(inst) = classify_m1_bin(&bin_dir, current_sig) {
+            out.push(inst);
+        }
+    };
+
+    // 1. Persisted cached bin_dir
+    if let Some(cached) = cached_m1_bin_dir {
+        try_bin(cached.to_path_buf(), &mut seen_bins, &mut out);
+    }
+
+    // 2. Always check native Windows Registry `MainProgramDir\bin` (<1 ms, version-agnostic)
+    // so multi-version installs (e.g. 8.0.022 + 8.0.010) are never hidden by a single cached entry.
+    let (reg_bins, _) = crate::catalog::discover_stoll_registry_dirs();
+    for bin_dir in reg_bins {
+        try_bin(bin_dir, &mut seen_bins, &mut out);
+    }
+
+    // 3. Fallback: scan `C:`–`G:` roots only if nothing found yet (or custom path given)
+    if out.is_empty() || custom_defaultform.is_some() {
+        let mut candidate_roots: Vec<PathBuf> = if out.is_empty() {
+            crate::catalog::discover_all_stoll_candidate_roots()
+        } else {
+            Vec::new()
         };
-        for entry in entries.flatten() {
-            let ver_dir = entry.path();
-            if !ver_dir.is_dir() {
-                continue;
+        if let Some(p) = custom_defaultform {
+            for anc in p.ancestors() {
+                if anc
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("M1plus"))
+                {
+                    candidate_roots.push(anc.to_path_buf());
+                    break;
+                }
             }
-            let bin_dir = ver_dir.join("bin");
-            if !bin_dir.is_dir() {
+        }
+        for root in candidate_roots {
+            let Ok(entries) = std::fs::read_dir(&root) else {
                 continue;
-            }
-            let norm = bin_dir
-                .canonicalize()
-                .unwrap_or_else(|_| bin_dir.clone());
-            if seen_bins.iter().any(|b| b == &norm) {
-                continue;
-            }
-            seen_bins.push(norm);
-            if let Some(inst) = classify_m1_bin(&bin_dir, current_sig) {
-                out.push(inst);
+            };
+            for entry in entries.flatten() {
+                let ver_dir = entry.path();
+                if ver_dir.is_dir() {
+                    try_bin(ver_dir.join("bin"), &mut seen_bins, &mut out);
+                }
             }
         }
     }
@@ -151,6 +169,12 @@ pub fn discover_m1_installations(custom_defaultform: Option<&Path>) -> Vec<M1Ins
             .then_with(|| b.version_label.cmp(&a.version_label))
     });
     out
+}
+
+/// Scan standard Stoll M1plus installation roots (plus any custom M1plus path)
+/// for `bin\vecformeditor.exe`, sorted newest version first.
+pub fn discover_m1_installations(custom_defaultform: Option<&Path>) -> Vec<M1Installation> {
+    discover_m1_installations_fast(custom_defaultform, None)
 }
 
 /// Extract numeric version components from an M1plus folder name (e.g. `"10.0.1"` > `"9.2.0"`).
@@ -189,12 +213,37 @@ pub fn execute_m1_install_direct(bin_dir: &Path, source_exe: &Path) -> Result<()
         )
         .to_string());
     }
-    if !backup_exe.is_file() && target_exe.is_file() && !binary_contains_our_marker(&target_exe) {
-        std::fs::copy(&target_exe, &backup_exe).map_err(|e| {
+    let backup_valid = backup_exe
+        .metadata()
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false);
+    if !backup_valid && target_exe.is_file() && !binary_contains_our_marker(&target_exe) {
+        let backup_tmp = bin_dir.join("vecformeditor_orj.exe.tmp");
+        let _ = std::fs::remove_file(&backup_tmp);
+        let src_len = std::fs::metadata(&target_exe).map(|m| m.len()).unwrap_or(0);
+        std::fs::copy(&target_exe, &backup_tmp).map_err(|e| {
+            let _ = std::fs::remove_file(&backup_tmp);
             if is_en() {
                 format!("Failed to back up original ({}): {e}", backup_exe.display())
             } else {
                 format!("Orijinal yedeklenemedi ({}): {e}", backup_exe.display())
+            }
+        })?;
+        let tmp_len = std::fs::metadata(&backup_tmp).map(|m| m.len()).unwrap_or(0);
+        if tmp_len == 0 || (src_len > 0 && tmp_len != src_len) {
+            let _ = std::fs::remove_file(&backup_tmp);
+            return Err(tr_en(
+                "Orijinal yedekleme doğrulaması başarısız (eksik kopya).",
+                "Original backup verification failed (incomplete copy).",
+            )
+            .to_string());
+        }
+        std::fs::rename(&backup_tmp, &backup_exe).map_err(|e| {
+            let _ = std::fs::remove_file(&backup_tmp);
+            if is_en() {
+                format!("Failed to finalize backup ({}): {e}", backup_exe.display())
+            } else {
+                format!("Orijinal yedek tamamlanamadı ({}): {e}", backup_exe.display())
             }
         })?;
     }
@@ -211,6 +260,8 @@ pub fn execute_m1_install_direct(bin_dir: &Path, source_exe: &Path) -> Result<()
             });
         }
     }
+    // Silently upgrade an ALREADY-enabled M1plus Add-on without forcing it on if disabled.
+    let _ = crate::doubling_addon::upgrade_active_doubling_addon_in_dir(bin_dir);
     Ok(())
 }
 
@@ -226,6 +277,9 @@ pub fn execute_m1_restore_direct(bin_dir: &Path) -> Result<(), String> {
         )
         .to_string());
     }
+    // Restore M1plus Add-on back to untouched originals BEFORE replacing `vecformeditor.exe` or deleting
+    // backups, so a locked DLL fails cleanly without stranding patched DLLs under original Stoll editor.
+    crate::doubling_addon::restore_doubling_addon_if_installed(bin_dir)?;
     // On Windows, a running `.exe` cannot be overwritten directly, but it CAN be renamed
     // on NTFS so the original `vecformeditor_orj.exe` can be restored immediately.
     if std::fs::copy(&backup_exe, &target_exe).is_err() {
@@ -254,7 +308,7 @@ pub fn execute_m1_restore_direct(bin_dir: &Path) -> Result<(), String> {
 /// NEVER touches an original Stoll `vecformeditor.exe`.
 pub fn execute_m1_update_only_if_ours(bin_dir: &Path, source_exe: &Path) -> Result<(), String> {
     let target_exe = bin_dir.join("vecformeditor.exe");
-    let backup_exe = bin_dir.join("vecformeditor_orj.exe");
+    let _backup_exe = bin_dir.join("vecformeditor_orj.exe");
     let tmp_old = bin_dir.join("vecformeditor_old_tmp.exe");
     let _ = std::fs::remove_file(&tmp_old);
     if !source_exe.is_file() {
@@ -267,7 +321,7 @@ pub fn execute_m1_update_only_if_ours(bin_dir: &Path, source_exe: &Path) -> Resu
     if target_exe == source_exe {
         return Ok(());
     }
-    let is_ours = backup_exe.is_file() || binary_contains_our_marker(&target_exe);
+    let is_ours = binary_contains_our_marker(&target_exe);
     if !is_ours {
         return Err(tr_en(
             "Orijinal Stoll editörüne güncelleme sırasında dokunulmaz.",
@@ -288,7 +342,90 @@ pub fn execute_m1_update_only_if_ours(bin_dir: &Path, source_exe: &Path) -> Resu
             });
         }
     }
+    // Silently upgrade an ALREADY-enabled M1plus Add-on without forcing it on if disabled.
+    let _ = crate::doubling_addon::upgrade_active_doubling_addon_in_dir(bin_dir);
     Ok(())
+}
+
+/// Check whether any process whose executable name matches `exe_names` (case-insensitive)
+/// is currently running, excluding the current process PID.
+pub fn is_other_process_running(exe_names: &[&str]) -> bool {
+    #[cfg(windows)]
+    {
+        use core::ffi::c_void;
+        const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+        const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+
+        #[repr(C)]
+        struct ProcessEntry32W {
+            dw_size: u32,
+            cnt_usage: u32,
+            th32_process_id: u32,
+            th32_default_heap_id: usize,
+            th32_module_id: u32,
+            cnt_threads: u32,
+            th32_parent_process_id: u32,
+            pc_pri_class_base: i32,
+            dw_flags: u32,
+            sz_exe_file: [u16; 260],
+        }
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcessId() -> u32;
+            fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut c_void;
+            fn Process32FirstW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+            fn Process32NextW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+            fn CloseHandle(h_object: *mut c_void) -> i32;
+        }
+
+        unsafe {
+            let my_pid = GetCurrentProcessId();
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap.is_null() || snap == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let mut pe: ProcessEntry32W = std::mem::zeroed();
+            pe.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            let mut found = false;
+            if Process32FirstW(snap, &mut pe) != 0 {
+                loop {
+                    if pe.th32_process_id != my_pid {
+                        let len = pe
+                            .sz_exe_file
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(pe.sz_exe_file.len());
+                        let name = String::from_utf16_lossy(&pe.sz_exe_file[..len]);
+                        if exe_names.iter().any(|t| name.eq_ignore_ascii_case(t)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snap);
+            found
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe_names;
+        false
+    }
+}
+
+/// Returns `true` if another Stoll Shape Editor (`vecformeditor.exe` / `vecformeditor_orj.exe`) is running.
+pub fn is_old_stoll_editor_running() -> bool {
+    is_other_process_running(&["vecformeditor.exe", "vecformeditor_orj.exe"])
+}
+
+/// Returns `true` if Stoll M1plus (`m1.exe` / `m1plus.exe`) is currently running.
+pub fn is_m1plus_running() -> bool {
+    is_other_process_running(&["m1.exe", "m1plus.exe"])
 }
 
 #[cfg(windows)]
@@ -334,11 +471,7 @@ pub fn execute_self_update_replace(
     })?;
 
     // Safety guard: NEVER overwrite an original Stoll binary!
-    let parent_backup = target_exe
-        .parent()
-        .map(|p| p.join("vecformeditor_orj.exe"))
-        .is_some_and(|b| b.is_file());
-    if target_exe.is_file() && !parent_backup && !binary_contains_our_marker(target_exe) {
+    if target_exe.is_file() && !binary_contains_our_marker(target_exe) {
         return Err(tr_en(
             "Hedef dosya Stoll Kalıp Editörü değil; güvenlik nedeniyle iptal edildi.",
             "Target file is not Stoll Shape Editor; aborted for safety.",
@@ -375,6 +508,10 @@ pub fn execute_self_update_replace(
                 target_exe.display()
             )
         });
+    }
+
+    if let Some(parent_dir) = target_exe.parent() {
+        let _ = crate::doubling_addon::upgrade_active_doubling_addon_in_dir(parent_dir);
     }
 
     let mut cmd = std::process::Command::new(target_exe);
@@ -467,7 +604,19 @@ pub fn extract_gui_initial_paths_and_cleanup() -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-fn run_self_elevated(args_str: &str) -> Result<(), String> {
+pub(crate) fn run_self_elevated(args_str: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| {
+        if is_en() {
+            format!("Could not resolve application path: {e}")
+        } else {
+            format!("Uygulama yolu alınamadı: {e}")
+        }
+    })?;
+    run_exe_elevated(&exe, args_str)
+}
+
+#[cfg(windows)]
+pub(crate) fn run_exe_elevated(exe: &Path, args_str: &str) -> Result<(), String> {
     use core::ffi::c_void;
 
     #[repr(C)]
@@ -503,13 +652,6 @@ fn run_self_elevated(args_str: &str) -> Result<(), String> {
     const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040;
     const SW_HIDE: i32 = 0;
 
-    let exe = std::env::current_exe().map_err(|e| {
-        if is_en() {
-            format!("Could not resolve application path: {e}")
-        } else {
-            format!("Uygulama yolu alınamadı: {e}")
-        }
-    })?;
     let to_w = |s: &str| -> Vec<u16> { s.encode_utf16().chain(core::iter::once(0)).collect() };
     let verb_w = to_w("runas");
     let file_w = to_w(&exe.to_string_lossy());
@@ -560,7 +702,7 @@ fn run_self_elevated(args_str: &str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn run_self_elevated(_args_str: &str) -> Result<(), String> {
+pub(crate) fn run_self_elevated(_args_str: &str) -> Result<(), String> {
     Err(tr_en(
         "Yönetici yükseltmesi yalnızca Windows'ta desteklenir.",
         "Administrator elevation is only supported on Windows.",
@@ -701,21 +843,81 @@ pub fn update_existing_m1_copies_if_ours(
 ) {
     let installs = discover_m1_installations(custom_defaultform);
     for inst in installs {
-        if inst.status != M1EditorStatus::OurEditorDifferentVersion {
+        if inst.status == M1EditorStatus::OriginalStoll {
             continue;
         }
-        if skip_target.is_some_and(|s| s == inst.target_exe) {
+        let norm_skip = skip_target.map(|s| {
+            std::fs::canonicalize(s)
+                .unwrap_or_else(|_| s.to_path_buf())
+                .to_string_lossy()
+                .to_ascii_lowercase()
+        });
+        let norm_inst = std::fs::canonicalize(&inst.target_exe)
+            .unwrap_or_else(|_| inst.target_exe.clone())
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if norm_skip.as_deref() == Some(norm_inst.as_str()) {
             continue;
         }
-        if execute_m1_update_only_if_ours(&inst.bin_dir, source_exe).is_err() {
-            let bin_str = inst.bin_dir.to_string_lossy();
-            let src_str = source_exe.to_string_lossy();
+        // Invoke the NEW `source_exe` binary (not the old running process) so any active
+        // Doubling Add-on is upgraded using the NEW binary's payload!
+        let bin_str = inst.bin_dir.to_string_lossy();
+        let src_str = source_exe.to_string_lossy();
+        let direct_ok = std::process::Command::new(source_exe)
+            .args([
+                "--m1-update-ours",
+                bin_str.trim_end_matches('\\'),
+                src_str.trim_end_matches('\\'),
+            ])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !direct_ok {
             let args = format!(
                 "--m1-update-ours \"{}\" \"{}\"",
                 bin_str.trim_end_matches('\\'),
                 src_str.trim_end_matches('\\')
             );
-            let _ = run_self_elevated(&args);
+            let _ = run_exe_elevated(source_exe, &args);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn execute_m1_install_direct_atomic_backup_and_preserves_original() {
+        let base = std::env::temp_dir().join(format!(
+            "kalip_m1_backup_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let bin_dir = base.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+
+        let orig_bytes = b"ORIGINAL_STOLL_VECFORMEDITOR_BINARY_CONTENT";
+        let new_bytes = b"OUR_CUSTOM_EDITOR_BINARY_CONTENT";
+        let target_exe = bin_dir.join("vecformeditor.exe");
+        let backup_exe = bin_dir.join("vecformeditor_orj.exe");
+        let source_exe = base.join("Stoll_Kalip_Editoru.exe");
+
+        std::fs::write(&target_exe, orig_bytes).unwrap();
+        std::fs::write(&source_exe, new_bytes).unwrap();
+
+        // 1. If a 0-byte corrupted backup exists, refresh it atomically from the original target.
+        std::fs::write(&backup_exe, b"").unwrap();
+        execute_m1_install_direct(&bin_dir, &source_exe).unwrap();
+        assert_eq!(std::fs::read(&backup_exe).unwrap(), orig_bytes);
+        assert_eq!(std::fs::read(&target_exe).unwrap(), new_bytes);
+        assert!(!bin_dir.join("vecformeditor_orj.exe.tmp").exists());
+
+        // 2. Re-installing with a newer binary must NEVER overwrite a valid original backup.
+        let newer_bytes = b"OUR_NEWER_EDITOR_BINARY_CONTENT";
+        std::fs::write(&source_exe, newer_bytes).unwrap();
+        execute_m1_install_direct(&bin_dir, &source_exe).unwrap();
+        assert_eq!(std::fs::read(&backup_exe).unwrap(), orig_bytes);
+        assert_eq!(std::fs::read(&target_exe).unwrap(), newer_bytes);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

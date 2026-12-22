@@ -26,6 +26,16 @@ fn shx_requires_036_fill_fields(version: &str) -> bool {
     }
 }
 
+/// True for malformed completely-empty secondary placeholder elements (`idx > 0`, 0 lines, 0 points)
+/// omitted by the Stoll `.shp` serializer.
+pub fn is_empty_secondary_element(idx: usize, el: &crate::model::ShapeElement) -> bool {
+    idx > 0
+        && el.left_lines.is_empty()
+        && el.right_lines.is_empty()
+        && el.left_points.is_empty()
+        && el.right_points.is_empty()
+}
+
 /// Serialize a `FormDocument` into the Stoll INI-like `Form` text stream.
 /// Preserves exact original key order, section order, formatting, and unknown keys for 100% lossless round-trips.
 pub fn serialize_form_text(doc: &FormDocument) -> String {
@@ -34,8 +44,15 @@ pub fn serialize_form_text(doc: &FormDocument) -> String {
 
     write_form_header(&mut out, &doc.header);
 
-    for el in &doc.elements {
-        write_element(&mut out, el, require_036_fill);
+    let mut emit_idx: i32 = 0;
+    let mut skipped_any = false;
+    for (idx, el) in doc.elements.iter().enumerate() {
+        if is_empty_secondary_element(idx, el) {
+            skipped_any = true;
+            continue;
+        }
+        emit_idx += 1;
+        write_element(&mut out, el, require_036_fill, if skipped_any { Some(emit_idx) } else { None });
     }
 
     if !doc.ole.form_trailing_newline && out.ends_with(CRLF) {
@@ -64,8 +81,8 @@ fn push_kv(out: &mut String, key: &str, val: &str) {
 }
 
 fn fmt_f2(v: f64) -> String {
-    // Normalize -0.00 to 0.00
-    let clean = if v.abs() < 0.0005 { 0.0 } else { v };
+    // Normalize non-finite and -0.00 to 0.00
+    let clean = if !v.is_finite() || v.abs() < 0.0005 { 0.0 } else { v };
     format!("{:.2}", clean)
 }
 
@@ -394,12 +411,20 @@ fn write_form_header(out: &mut String, h: &FormHeader) {
     }
 }
 
-fn write_element(out: &mut String, el: &ShapeElement, require_036_fill: bool) {
-    let hdr = el
-        .raw
-        .original_header
-        .clone()
-        .unwrap_or_else(|| format!("[Element] = {}", el.index));
+fn write_element(
+    out: &mut String,
+    el: &ShapeElement,
+    require_036_fill: bool,
+    override_index: Option<i32>,
+) {
+    let hdr = if let Some(idx) = override_index {
+        format!("[Element] = {}", idx)
+    } else {
+        el.raw
+            .original_header
+            .clone()
+            .unwrap_or_else(|| format!("[Element] = {}", el.index))
+    };
     out.push_str(&hdr);
     out.push_str(CRLF);
     if !el.raw.raw_entries.is_empty() && !el.name.is_empty() && el.raw.get_raw("Name").is_none() {
@@ -826,45 +851,59 @@ fn write_kante(out: &mut String, k: &LineSegment, require_036_fill: bool) {
     for slot in &k.child_order {
         match *slot {
             KanteChildSlot::FadeOut => {
-                if let Some(ref f) = k.fade_out {
-                    write_fade_out(out, f, require_036_fill);
-                    emitted_fade = true;
+                if !emitted_fade {
+                    if let Some(ref f) = k.fade_out {
+                        write_fade_out(out, f, require_036_fill);
+                        emitted_fade = true;
+                    }
                 }
             }
             KanteChildSlot::Narrowing => {
-                if let Some(ref n) = k.narrowing {
-                    write_narrowing(out, n, require_036_fill);
-                    emitted_nar = true;
+                if !emitted_nar {
+                    if let Some(ref n) = k.narrowing {
+                        write_narrowing(out, n, require_036_fill);
+                        emitted_nar = true;
+                    }
                 }
             }
             KanteChildSlot::Widening => {
-                if let Some(ref w) = k.widening {
-                    write_widening(out, w, require_036_fill);
-                    emitted_wid = true;
+                if !emitted_wid {
+                    if let Some(ref w) = k.widening {
+                        write_widening(out, w, require_036_fill);
+                        emitted_wid = true;
+                    }
                 }
             }
             KanteChildSlot::BindingOff => {
-                if let Some(ref b) = k.binding_off {
-                    write_binding_off(out, b, require_036_fill);
-                    emitted_bo = true;
+                if !emitted_bo {
+                    if let Some(ref b) = k.binding_off {
+                        write_binding_off(out, b, require_036_fill);
+                        emitted_bo = true;
+                    }
                 }
             }
             KanteChildSlot::Point(idx) => {
                 if let Some(p) = k.points.get(idx) {
-                    write_point(out, p, require_036_fill);
-                    emitted_pts[idx] = true;
+                    if !emitted_pts[idx] {
+                        write_point(out, p, require_036_fill);
+                        emitted_pts[idx] = true;
+                    }
                 }
             }
             KanteChildSlot::Curve => {
-                if let Some(ref c) = k.curve {
-                    write_curve(out, c);
-                    emitted_curve = true;
+                if !emitted_curve {
+                    if let Some(ref c) = k.curve {
+                        write_curve(out, c);
+                        emitted_curve = true;
+                    }
                 }
             }
             KanteChildSlot::ConnectionPoints => {
-                if let Some(ref cp) = k.connection_points {
-                    write_connection_points(out, cp);
-                    emitted_cp = true;
+                if !emitted_cp {
+                    if let Some(ref cp) = k.connection_points {
+                        write_connection_points(out, cp);
+                        emitted_cp = true;
+                    }
                 }
             }
         }

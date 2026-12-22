@@ -89,7 +89,7 @@ pub fn show_elements_strip(
     let is_neckline = doc
         .elements
         .get(elem_idx)
-        .map(|e| e.art_tag_id == 2)
+        .map(|e| matches!(e.art_tag_id, 2 | 7))
         .unwrap_or(false);
     let cur_mirrored = doc.elements.get(elem_idx).map(|e| e.mirrored).unwrap_or(true);
 
@@ -163,12 +163,12 @@ pub fn show_elements_strip(
                     ui.painter().circle_filled(c, 2.0, icon_col);
                     if btn_resp
                         .on_hover_text(tr_en(
-                            "Tüm elemanları çizimde göster",
-                            "Show all elements in drawing",
+                            "Tüm elemanları çizimde göster / yalnız seçiliyi göster",
+                            "Toggle showing all elements or selected only",
                         ))
                         .clicked()
                     {
-                        state.all_elements_selected = true;
+                        state.all_elements_selected = !state.all_elements_selected;
                     }
                 }
                 if win32_button(ui, tr_en("+ Ekle", "+ Add"), vec2(52.0, 20.0), true).clicked() {

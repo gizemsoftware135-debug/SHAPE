@@ -9,16 +9,16 @@ use crate::model::OlePreservedStreams;
 /// UI visual theme preference (`Modern` Light Studio vs `StollClassic` Win32 M1plus).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UiTheme {
-    #[default]
     Modern,
+    #[default]
     StollClassic,
 }
 
 impl UiTheme {
     pub fn from_ini(val: &str) -> Self {
         match val.trim().to_ascii_lowercase().as_str() {
-            "stoll_classic" | "classic" | "stoll" | "1" => Self::StollClassic,
-            _ => Self::Modern,
+            "modern" | "0" => Self::Modern,
+            _ => Self::StollClassic,
         }
     }
 
@@ -51,6 +51,8 @@ pub struct UserSettings {
     pub ui_theme: UiTheme,
     pub language: LangPreference,
     pub custom_stoll_defaultform_path: Option<PathBuf>,
+    pub cached_stoll_data_root: Option<PathBuf>,
+    pub cached_m1_bin_dir: Option<PathBuf>,
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
     pub window_w: Option<i32>,
@@ -63,6 +65,9 @@ pub struct UserSettings {
     pub telemetry_opt_out_version: Option<String>,
     pub m1_prompt_last_date: Option<String>,
     pub m1_prompt_skip_version: Option<String>,
+    pub default_doubling_multiple: u8,
+    pub default_doubling_spread: bool,
+    pub default_doubling_seq: bool,
 }
 
 impl Default for UserSettings {
@@ -83,9 +88,11 @@ impl Default for UserSettings {
             show_dimensions: true,
             show_detail_columns: false,
             sign_mode_knitting: false,
-            ui_theme: UiTheme::Modern,
+            ui_theme: UiTheme::StollClassic,
             language: LangPreference::Auto,
             custom_stoll_defaultform_path: None,
+            cached_stoll_data_root: None,
+            cached_m1_bin_dir: None,
             window_x: None,
             window_y: None,
             window_w: None,
@@ -98,6 +105,9 @@ impl Default for UserSettings {
             telemetry_opt_out_version: None,
             m1_prompt_last_date: None,
             m1_prompt_skip_version: None,
+            default_doubling_multiple: 0, // Auto
+            default_doubling_spread: true,
+            default_doubling_seq: false,
         }
     }
 }
@@ -126,28 +136,10 @@ impl UserSettings {
     }
 
     /// Load settings from `%APPDATA%\kalipeditor\settings.ini` (returns `Default` if missing/unreadable).
-    /// Also performs a one-time v1.1.4 migration resetting the old factory default `3.00 : 3.00`
-    /// density to `0.00 : 0.00` (while preserving any user-customized density).
     pub fn load() -> Self {
         let path = Self::settings_ini_path();
         match std::fs::read_to_string(&path) {
-            Ok(content) => {
-                let mut s = Self::from_ini_str(&content);
-                // Preserve Turkish for existing users who already have a settings.ini without `Language=`
-                if !content.contains("Language=") && !content.contains("language=") {
-                    s.language = LangPreference::Tr;
-                }
-                if !content.contains("DensityDefaultV114Migrated=true") {
-                    if (s.default_density_x_per_cm - 3.0).abs() < 1e-6
-                        && (s.default_density_y_per_cm - 3.0).abs() < 1e-6
-                    {
-                        s.default_density_x_per_cm = 0.0;
-                        s.default_density_y_per_cm = 0.0;
-                    }
-                    let _ = s.save_to_path(&path);
-                }
-                s
-            }
+            Ok(content) => Self::from_ini_str(&content),
             Err(_) => Self::default(),
         }
     }
@@ -165,14 +157,29 @@ impl UserSettings {
         self.save_to_path(&Self::settings_ini_path())
     }
 
-    /// Save settings to an explicit `.ini` file path.
+    /// Save settings to an explicit `.ini` file path atomically (temp file + rename).
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Ayar klasörü oluşturulamadı ({}): {e}", parent.display()))?;
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Ayar klasörü oluşturulamadı ({}): {e}", parent.display()))?;
+            }
         }
-        std::fs::write(path, self.to_ini_string())
-            .map_err(|e| format!("Ayarlar yazılamadı ({}): {e}", path.display()))
+        let content = self.to_ini_string();
+        let tmp = path.with_extension(format!("ini.{}.tmp", uuid::Uuid::new_v4().simple()));
+        if let Err(e) = std::fs::write(&tmp, &content) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Ayarlar yazılamadı ({}): {e}", path.display()));
+        }
+        if std::fs::rename(&tmp, path).is_err() {
+            // Fallback on Windows when target already exists and rename cannot overwrite
+            let res = std::fs::copy(&tmp, path)
+                .map(|_| ())
+                .map_err(|e| format!("Ayarlar yazılamadı ({}): {e}", path.display()));
+            let _ = std::fs::remove_file(&tmp);
+            return res;
+        }
+        Ok(())
     }
 
     pub fn density_x_per_100mm(&self) -> f64 {
@@ -181,6 +188,22 @@ impl UserSettings {
 
     pub fn density_y_per_100mm(&self) -> f64 {
         (self.default_density_y_per_cm * 10.0).clamp(0.0, 500.0)
+    }
+
+    pub fn default_doubling_settings(&self) -> crate::model::DoublingSettings {
+        use crate::model::{DoublingMultiple, DoublingRacking, DoublingSettings};
+        let multiple = match self.default_doubling_multiple {
+            1 => DoublingMultiple::Odd,
+            2 => DoublingMultiple::Even,
+            3 => DoublingMultiple::Mult3,
+            _ => DoublingMultiple::Auto,
+        };
+        DoublingSettings {
+            racking: DoublingRacking::Auto1,
+            multiple,
+            center_out: self.default_doubling_spread,
+            shift: 0,
+        }
     }
 
     pub fn to_ini_string(&self) -> String {
@@ -201,6 +224,9 @@ impl UserSettings {
              show_dimensions={}\r\n\
              show_detail_columns={}\r\n\
              sign_mode_knitting={}\r\n\
+             default_doubling_multiple={}\r\n\
+             default_doubling_spread={}\r\n\
+             default_doubling_seq={}\r\n\
              custom_stoll_defaultform_path={}\r\n",
             self.default_density_x_per_cm,
             self.default_density_y_per_cm,
@@ -212,8 +238,25 @@ impl UserSettings {
             self.show_dimensions,
             self.show_detail_columns,
             self.sign_mode_knitting,
+            self.default_doubling_multiple.min(3),
+            self.default_doubling_spread,
+            self.default_doubling_seq,
             custom_path,
         );
+        if let Some(p) = &self.cached_stoll_data_root {
+            let s = p.to_string_lossy();
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push_str(&format!("cached_stoll_data_root={trimmed}\r\n"));
+            }
+        }
+        if let Some(p) = &self.cached_m1_bin_dir {
+            let s = p.to_string_lossy();
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push_str(&format!("cached_m1_bin_dir={trimmed}\r\n"));
+            }
+        }
         if let Some(sw) = self.splitter_width {
             if sw.is_finite() && sw > 0.0 {
                 out.push_str(&format!("SplitterWidth={sw:.2}\r\n"));
@@ -347,6 +390,21 @@ impl UserSettings {
                         s.default_even_courses = b;
                     }
                 }
+                "default_doubling_multiple" => {
+                    if let Ok(m) = v.parse::<u8>() {
+                        s.default_doubling_multiple = m.min(3);
+                    }
+                }
+                "default_doubling_spread" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.default_doubling_spread = b;
+                    }
+                }
+                "default_doubling_seq" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.default_doubling_seq = b;
+                    }
+                }
                 "SplitterWidth" | "splitter_width" => {
                     if let Ok(val) = v.replace(',', ".").parse::<f32>() {
                         if val.is_finite() && (160.0..=4000.0).contains(&val) {
@@ -406,6 +464,20 @@ impl UserSettings {
                         s.custom_stoll_defaultform_path = None;
                     } else {
                         s.custom_stoll_defaultform_path = Some(PathBuf::from(v));
+                    }
+                }
+                "cached_stoll_data_root" => {
+                    if v.is_empty() {
+                        s.cached_stoll_data_root = None;
+                    } else {
+                        s.cached_stoll_data_root = Some(PathBuf::from(v));
+                    }
+                }
+                "cached_m1_bin_dir" => {
+                    if v.is_empty() {
+                        s.cached_m1_bin_dir = None;
+                    } else {
+                        s.cached_m1_bin_dir = Some(PathBuf::from(v));
                     }
                 }
                 "WindowX" | "window_x" => {
@@ -1028,7 +1100,8 @@ mod tests {
     #[test]
     fn ui_theme_ini_roundtrip() {
         let mut settings = UserSettings::default();
-        assert_eq!(settings.ui_theme, UiTheme::Modern);
+        assert_eq!(settings.ui_theme, UiTheme::StollClassic);
+        assert_eq!(settings.language, LangPreference::Auto);
 
         settings.ui_theme = UiTheme::StollClassic;
         let ini = settings.to_ini_string();
@@ -1049,5 +1122,97 @@ mod tests {
             UserSettings::from_ini_str("Language=auto\n").language,
             LangPreference::Auto
         );
+    }
+
+    #[test]
+    fn cached_stoll_and_m1_paths_roundtrip_in_ini() {
+        let mut settings = UserSettings::default();
+        settings.cached_stoll_data_root = Some(PathBuf::from(r"D:\Stoll\M1plus\8.0.010"));
+        settings.cached_m1_bin_dir =
+            Some(PathBuf::from(r"C:\Program Files (x86)\Stoll\M1plus\8.0.010\bin"));
+        let ini = settings.to_ini_string();
+        let parsed = UserSettings::from_ini_str(&ini);
+        assert_eq!(
+            parsed.cached_stoll_data_root,
+            Some(PathBuf::from(r"D:\Stoll\M1plus\8.0.010"))
+        );
+        assert_eq!(
+            parsed.cached_m1_bin_dir,
+            Some(PathBuf::from(r"C:\Program Files (x86)\Stoll\M1plus\8.0.010\bin"))
+        );
+    }
+
+    #[test]
+    fn default_density_3_00_roundtrips_without_reset() {
+        let mut settings = UserSettings::default();
+        settings.default_density_x_per_cm = 3.0;
+        settings.default_density_y_per_cm = 3.0;
+        let ini = settings.to_ini_string();
+        let parsed = UserSettings::from_ini_str(&ini);
+        assert!((parsed.default_density_x_per_cm - 3.0).abs() < 1e-6);
+        assert!((parsed.default_density_y_per_cm - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn default_doubling_settings_roundtrip_in_ini() {
+        let mut settings = UserSettings::default();
+        assert_eq!(settings.default_doubling_multiple, 0);
+        assert!(settings.default_doubling_spread);
+        assert!(!settings.default_doubling_seq);
+
+        settings.default_doubling_multiple = 3;
+        settings.default_doubling_spread = false;
+        settings.default_doubling_seq = true;
+        let ini = settings.to_ini_string();
+        let parsed = UserSettings::from_ini_str(&ini);
+        assert_eq!(parsed.default_doubling_multiple, 3);
+        assert!(!parsed.default_doubling_spread);
+        assert!(parsed.default_doubling_seq);
+        let dbl = parsed.default_doubling_settings();
+        assert_eq!(dbl.multiple, crate::model::DoublingMultiple::Mult3);
+        assert!(!dbl.center_out);
+
+        assert_eq!(
+            UserSettings::from_ini_str("default_doubling_multiple=99\n").default_doubling_multiple,
+            3
+        );
+    }
+
+    #[test]
+    fn settings_bundle_export_import_roundtrip_preserves_template() {
+        let base = std::env::temp_dir().join(format!(
+            "kalip_settings_bundle_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let src_dir = base.join("src");
+        let dst_dir = base.join("dst");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+
+        let tpl_path = src_dir.join("defaultform_user.shp");
+        let doc = crate::model::FormDocument::new_default_template();
+        save_file(&doc, &tpl_path).unwrap();
+        let orig_tpl_bytes = std::fs::read(&tpl_path).unwrap();
+
+        let mut settings = UserSettings::default();
+        settings.ui_theme = UiTheme::StollClassic;
+        settings.language = LangPreference::En;
+
+        let bundle_path = base.join("backup.kalipcfg");
+        export_settings_bundle_with_template_path(&settings, &tpl_path, &bundle_path).unwrap();
+
+        // Exporting must NEVER overwrite the source template file (regression guard for swapped args).
+        assert_eq!(std::fs::read(&tpl_path).unwrap(), orig_tpl_bytes);
+        assert!(bundle_path.is_file());
+
+        let (imported, templates_imported) =
+            import_settings_bundle_to_dir(&bundle_path, &dst_dir).unwrap();
+        assert!(templates_imported);
+        assert_eq!(imported.ui_theme, UiTheme::StollClassic);
+        assert_eq!(imported.language, LangPreference::En);
+        assert!(dst_dir.join("settings.ini").is_file());
+        assert!(dst_dir.join("defaultform_user.shp").is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

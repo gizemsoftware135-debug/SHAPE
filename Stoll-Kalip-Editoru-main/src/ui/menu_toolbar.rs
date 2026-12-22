@@ -316,6 +316,7 @@ pub fn show_menu_bar(
                         !state.copied_markers.is_empty()
                     } else {
                         !state.copied_lines.is_empty()
+                            || stoll_kalip_editoru::win_clipboard::clipboard_has_lines()
                     };
                     let has_sel = !state.selected_rows.is_empty();
                     let can_del = if in_markers {
@@ -415,6 +416,7 @@ pub fn show_menu_bar(
                         actions.push(AppAction::ToggleGraphics);
                         ui.close_menu();
                     }
+                    let prev_hide_ro = state.hide_readonly_columns;
                     if ui
                         .checkbox(
                             &mut state.hide_readonly_columns,
@@ -425,6 +427,12 @@ pub fn show_menu_bar(
                         )
                         .clicked()
                     {
+                        if state.hide_readonly_columns != prev_hide_ro {
+                            let new_hide_ro = state.hide_readonly_columns;
+                            state.hide_readonly_columns = prev_hide_ro;
+                            flush_active_grid_edit(doc, undo, state);
+                            state.hide_readonly_columns = new_hide_ro;
+                        }
                         ui.close_menu();
                     }
                     if ui
@@ -440,6 +448,7 @@ pub fn show_menu_bar(
                         ui.close_menu();
                     }
                     ui.separator();
+                    let prev_detail = state.show_detail_columns;
                     ui.checkbox(
                         &mut state.show_detail_columns,
                         tr_en(
@@ -447,6 +456,12 @@ pub fn show_menu_bar(
                             "Show detail columns (14 columns)",
                         ),
                     );
+                    if state.show_detail_columns != prev_detail {
+                        let new_detail = state.show_detail_columns;
+                        state.show_detail_columns = prev_detail;
+                        flush_active_grid_edit(doc, undo, state);
+                        state.show_detail_columns = new_detail;
+                    }
                     ui.checkbox(
                         &mut state.show_dimensions,
                         tr_en("Kanvas ölçü etiketleri", "Canvas dimension labels"),
@@ -732,9 +747,24 @@ pub fn show_menu_bar(
                     ui.separator();
                     if menu_item(
                         ui,
-                        tr_en("Sol ile sağ tarafı değiştir", "Swap left and right sides"),
+                        tr_en(
+                            "Tüm Kalıbı Değiştir (bütün elemanlar)",
+                            "Swap Entire Shape (all elements)",
+                        ),
                         "",
-                        !mirrored,
+                        editable,
+                    ) {
+                        actions.push(AppAction::SwapLeftRightAll);
+                        ui.close_menu();
+                    }
+                    if menu_item(
+                        ui,
+                        tr_en(
+                            "Sadece Seçili Elemanı Değiştir",
+                            "Swap Selected Element Only",
+                        ),
+                        "",
+                        editable && !mirrored,
                     ) {
                         actions.push(AppAction::SwapLeftRight);
                         ui.close_menu();
@@ -1037,6 +1067,7 @@ pub fn show_toolbar(
                     state.show_detail_columns,
                     !compare_active,
                 ) {
+                    flush_active_grid_edit(doc, undo, state);
                     state.show_detail_columns = !state.show_detail_columns;
                 }
 
@@ -1114,6 +1145,9 @@ pub fn show_toolbar(
                     true,
                 ) {
                     state.settings_popover_open = !state.settings_popover_open;
+                    if !state.settings_popover_open {
+                        state.highlight_doubling_addon = false;
+                    }
                 }
 
                 if studio_icon_chip(
