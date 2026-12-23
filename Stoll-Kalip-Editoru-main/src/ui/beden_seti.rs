@@ -41,6 +41,13 @@ struct Ayar {
     /// Yaka açıklığı (en) ve düşüklüğü (boy) yüzdeleri
     yaka_en: [f64; 6],
     yaka_boy: [f64; 6],
+    /// Artırma ve reglan için gövde oranına eklenen yüzdeler
+    art_boy: [f64; 6],
+    art_en: [f64; 6],
+    reg_boy: [f64; 6],
+    reg_en: [f64; 6],
+    /// Toplam boy gövde oranında kalsın; fark düz kısımdan alınır
+    boy_sabit: bool,
     /// Hangi elemanlar yaka
     yaka: Vec<bool>,
     /// Yeni ilmek yoğunluğu (1 cm en'de ilmek, 1 cm boy'da may). None: kalıbın kendi yoğunluğu.
@@ -94,6 +101,11 @@ impl Default for Durum {
                 yaka_en: [0.0; 6],
                 yaka_boy: [0.0; 6],
                 yaka: Vec::new(),
+                art_boy: [0.0; 6],
+                art_en: [0.0; 6],
+                reg_boy: [0.0; 6],
+                reg_en: [0.0; 6],
+                boy_sabit: true,
                 yog: None,
             },
             adim_en: 5.0,
@@ -123,27 +135,28 @@ impl Durum {
             self.ayar.boy[i] = fark * self.adim_boy;
             self.ayar.yaka_en[i] = fark * self.adim_yaka_en;
             self.ayar.yaka_boy[i] = fark * self.adim_yaka_boy;
+            self.ayar.art_boy[i] = 0.0;
+            self.ayar.art_en[i] = 0.0;
+            self.ayar.reg_boy[i] = 0.0;
+            self.ayar.reg_en[i] = 0.0;
         }
     }
 }
 
 /// Toplam üzerinden yuvarlar: satır satır yuvarlama hatası birikmez.
+#[derive(Default)]
 struct Yuvarla {
-    f: f64,
-    toplam: i64,
+    hedef: f64,
     verilen: i64,
 }
 
 impl Yuvarla {
-    fn new(f: f64) -> Self {
-        Self { f, toplam: 0, verilen: 0 }
-    }
-    fn al(&mut self, v: i32) -> i32 {
+    fn al(&mut self, v: i32, f: f64) -> i32 {
         if v == 0 {
             return 0;
         }
-        self.toplam += i64::from(v);
-        let mut yeni = (self.toplam as f64 * self.f).round() as i64 - self.verilen;
+        self.hedef += f64::from(v) * f;
+        let mut yeni = self.hedef.round() as i64 - self.verilen;
         // Var olan bir adım kaybolmasın veya yön değiştirmesin
         if yeni * i64::from(v.signum()) <= 0 {
             yeni = i64::from(v.signum());
@@ -180,8 +193,11 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
         doc.header.density_x = x * baz / 10.0;
         doc.header.density_y = y * baz / 10.0;
     }
+    // Artırma / reglan: gövde oranı + ek yüzde
+    let art = (fx + ayar.art_en[beden] / 100.0, fy + ayar.art_boy[beden] / 100.0);
+    let reg = (fx + ayar.reg_en[beden] / 100.0, fy + ayar.reg_boy[beden] / 100.0);
     let ayni = |v: f64| (v - 1.0).abs() < 1e-9;
-    if [fx, fy, kx, ky, yaka_fx, yaka_fy].iter().all(|&v| ayni(v)) {
+    if [fx, fy, kx, ky, yaka_fx, yaka_fy, art.0, art.1, reg.0, reg.1].iter().all(|&v| ayni(v)) {
         return doc; // baz beden birebir aynı kalır
     }
     let hdr = doc.header.clone();
@@ -196,22 +212,66 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
             (false, true) => (yaka_fx, yaka_fy),
             (false, false) => (fx, fy),
         };
+        let govde = !haric && !yaka;
         let aynali = el.mirrored;
         for side in [LineSide::Left, LineSide::Right] {
             // Aynalı elemanda sağ taraf soldan üretilir
             if aynali && side == LineSide::Right {
                 continue;
             }
-            let mut boy = Yuvarla::new(fy * ky);
-            let mut en = Yuvarla::new(fx * kx);
+            // Dışa doğru giden çizgi artırma, içe doğru giden reglan (eksiltme)
+            let disa = if side == LineSide::Left { -1.0 } else { 1.0 };
+            // [boy, en] için ayrı ayrı: düz/taban, artırma, reglan
+            let mut yuv: [[Yuvarla; 2]; 3] = Default::default();
+            let (mut asil_may, mut asil_mm) = (0i64, 0.0f64);
             for line in el.lines_mut(side).iter_mut() {
+                let yon = if mm_modu {
+                    line.width_mm * disa
+                } else {
+                    f64::from(line.stitches) * disa
+                };
+                let egik = if mm_modu { line.height_mm > 0.0 } else { line.rows > 0 };
+                let (tur, (lx, ly)) = match (govde && egik, yon) {
+                    (true, y) if y > 0.0 => (1, art),
+                    (true, y) if y < 0.0 => (2, reg),
+                    _ => (0, (fx, fy)),
+                };
+                asil_may += i64::from(line.rows);
+                asil_mm += line.height_mm;
                 if mm_modu {
-                    line.height_mm *= fy;
-                    line.width_mm *= fx;
+                    line.height_mm *= ly;
+                    line.width_mm *= lx;
                     recalc_line_from_mm_for_side(line, &hdr, side);
                 } else {
-                    line.rows = boy.al(line.rows);
-                    line.stitches = en.al(line.stitches);
+                    line.rows = yuv[tur][0].al(line.rows, ly * ky);
+                    line.stitches = yuv[tur][1].al(line.stitches, lx * kx);
+                    recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
+                }
+            }
+            if !(govde && ayar.boy_sabit) {
+                continue;
+            }
+            // Boyu korumak için farkı en uzun düz çizgiye ver
+            let lines = el.lines_mut(side);
+            if mm_modu {
+                let fark = asil_mm * fy - lines.iter().map(|l| l.height_mm).sum::<f64>();
+                let duz = lines
+                    .iter_mut()
+                    .filter(|l| l.height_mm > 0.0 && l.width_mm == 0.0)
+                    .max_by(|a, b| a.height_mm.total_cmp(&b.height_mm));
+                if let Some(line) = duz.filter(|_| fark.abs() > 0.01) {
+                    line.height_mm = (line.height_mm + fark).max(1.0);
+                    recalc_line_from_mm_for_side(line, &hdr, side);
+                }
+            } else {
+                let hedef = (asil_may as f64 * fy * ky).round() as i64;
+                let fark = hedef - lines.iter().map(|l| i64::from(l.rows)).sum::<i64>();
+                let duz = lines
+                    .iter_mut()
+                    .filter(|l| l.rows > 0 && l.stitches == 0)
+                    .max_by_key(|l| l.rows);
+                if let Some(line) = duz.filter(|_| fark != 0) {
+                    line.rows = (i64::from(line.rows) + fark).max(1) as i32;
                     recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
                 }
             }
@@ -384,6 +444,10 @@ fn sol_panel(
                 for (etiket, deger) in [
                     ("Gövde en", &mut a.en[secili]),
                     ("Gövde boy", &mut a.boy[secili]),
+                    ("Artırma boyu (+ek)", &mut a.art_boy[secili]),
+                    ("Artırma eni (+ek)", &mut a.art_en[secili]),
+                    ("Reglan boyu (+ek)", &mut a.reg_boy[secili]),
+                    ("Reglan eni (+ek)", &mut a.reg_en[secili]),
                     ("Yaka açıklığı", &mut a.yaka_en[secili]),
                     ("Yaka düşüklüğü", &mut a.yaka_boy[secili]),
                 ] {
@@ -397,6 +461,7 @@ fn sol_panel(
                     ui.end_row();
                 }
             });
+            ui.checkbox(&mut s.ayar.boy_sabit, "Toplam boy sabit (fark düz kısımdan)");
         });
     });
 
@@ -720,6 +785,20 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
             doc.dirty = true;
             // Uygulanan beden yeni baz olur; yüzdeler ona göre yeniden hesaplanır
             let a = &mut s.ayar;
+            // Ek yüzdeler gövdeden önce yeni baza çevrilir
+            for (govde, ek) in [
+                (&a.boy, &mut a.art_boy),
+                (&a.en, &mut a.art_en),
+                (&a.boy, &mut a.reg_boy),
+                (&a.en, &mut a.reg_en),
+            ] {
+                let (gb, eb) = (govde[s.secili], ek[s.secili]);
+                for i in 0..6 {
+                    let yeni_govde = (100.0 + govde[i]) / (100.0 + gb) * 100.0;
+                    let yeni_toplam = (100.0 + govde[i] + ek[i]) / (100.0 + gb + eb) * 100.0;
+                    ek[i] = yeni_toplam - yeni_govde;
+                }
+            }
             for dizi in [&mut a.en, &mut a.boy, &mut a.yaka_en, &mut a.yaka_boy] {
                 let yeni_baz = dizi[s.secili];
                 for v in dizi.iter_mut() {
