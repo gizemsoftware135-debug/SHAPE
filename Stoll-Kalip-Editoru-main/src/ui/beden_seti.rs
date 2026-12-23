@@ -682,6 +682,9 @@ fn ust_panel(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Arayı tüm elemanlara uygula").clicked() {
                     s.adimdan_doldur();
+                    if s.grid_oto_guncelle {
+                        s.onbellek = None;
+                    }
                 }
             });
         });
@@ -776,9 +779,15 @@ fn ust_panel(
                 });
                 if ui.button("Arayı hepsine uygula").clicked() {
                     s.adimdan_doldur();
+                    if s.grid_oto_guncelle {
+                        s.onbellek = None;
+                    }
                 }
                 if ui.button("Yoğunluğu sıfırla").clicked() {
                     s.ayar.yog = None;
+                    if s.grid_oto_guncelle {
+                        s.onbellek = None;
+                    }
                 }
             });
         });
@@ -813,6 +822,8 @@ fn ust_panel(
             s.ayar.baz_sabit = !s.ayar.baz_sabit;
             if s.ayar.baz_sabit && s.ayar.baz != 1 {
                 s.baz_guncelle(1);
+            } else if s.grid_oto_guncelle {
+                s.onbellek = None;
             }
             s.mesaj = if s.ayar.baz_sabit {
                 "S baz kilidi açıldı; S ayarları kilitlendi.".to_string()
@@ -829,8 +840,20 @@ fn ust_panel(
             s.baz_guncelle(secili);
             s.mesaj = format!("{ad} baz beden yapıldı ve grid güncellendi.");
         }
-        ui.checkbox(&mut s.grid_oto_guncelle, "Grid oto")
-            .on_hover_text("Baz veya ayar değiştiğinde seçilen kalıp grid'ini otomatik güncelle");
+        if ui
+            .checkbox(&mut s.grid_oto_guncelle, "Grid oto")
+            .on_hover_text("Baz veya ayar değiştiğinde seçilen kalıp grid'ini otomatik güncelle")
+            .changed()
+        {
+            if s.grid_oto_guncelle {
+                s.onbellek = None;
+            }
+            s.mesaj = if s.grid_oto_guncelle {
+                "Grid oto aktif: Uygula basmadan tablo güncellenir.".to_string()
+            } else {
+                "Grid oto kapalı.".to_string()
+            };
+        }
     });
     ui.separator();
     egui::Grid::new("islemler")
@@ -1011,6 +1034,7 @@ pub fn show(
     }
     let geri_var = s.izler.iter().any(|p| p[1].ayni(doc));
     let ileri_var = s.izler.iter().any(|p| p[0].ayni(doc));
+    let onceki_oto = s.grid_oto_guncelle;
     let mut acik = true;
     let mut e = Eylem::default();
     let guncel = s.onbellek.as_ref().is_some_and(|(d, a, _)| {
@@ -1115,6 +1139,10 @@ pub fn show(
             });
         },
     );
+    if s.grid_oto_guncelle && (!onceki_oto || s.onbellek.is_none()) {
+        s.onbellek = None;
+        ctx.request_repaint();
+    }
     let Eylem {
         uygula,
         geri,
@@ -1333,10 +1361,13 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
         }
     }
     ui.label(
-        egui::RichText::new(format!("{} bedeni: orijinal → yeni", ADLAR[s.secili]))
-            .size(17.0)
-            .strong()
-            .color(RENKLER[s.secili]),
+        egui::RichText::new(format!(
+            "Baz {} → {} bedeni: sol / sağ çizgiler",
+            ADLAR[s.ayar.baz], ADLAR[s.secili]
+        ))
+        .size(17.0)
+        .strong()
+        .color(RENKLER[s.secili]),
     );
     egui::ScrollArea::both().id_salt("olcu_tablosu").show(ui, |ui| {
         ui.strong("Tüm bedenler (seçili eleman)");
