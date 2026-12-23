@@ -719,8 +719,8 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                     line.width_mm *= lx;
                     recalc_line_from_mm_for_side(line, &hdr, side);
                 } else {
-                    line.rows = yuv[tur].al(line.rows, ly * ky);
-                    line.stitches = yuv[tur].al(line.stitches, lx * kx);
+                    line.rows = yuv[tur][0].al(line.rows, ly * ky);
+                    line.stitches = yuv[tur][1].al(line.stitches, lx * kx);
                     recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
                 }
             }
@@ -893,7 +893,7 @@ fn eylem_butonu(
     }
     let buton = egui::Button::new(job)
         .fill(bg_color)
-        .stroke(Stroke::new(1.8, border_color))
+        .stroke(Stroke::new(1.8_f32, border_color))
         .corner_radius(6.0)
         .min_size(vec2(204.0, 40.0));
     ui.add_enabled(acik, buton).clicked()
@@ -914,7 +914,7 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
                 .color(if secili { Color32::WHITE } else { RENKLER[i] });
             let buton = egui::Button::new(yazi)
                 .fill(if secili { RENKLER[i] } else { Color32::WHITE })
-                .stroke(Stroke::new(2.0, RENKLER[i]))
+                .stroke(Stroke::new(2.0_f32, RENKLER[i]))
                 .corner_radius(6.0)
                 .min_size(vec2(76.0, 30.0));
             if ui.add(buton).clicked() {
@@ -2455,7 +2455,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
                 .iter()
                 .map(|&(x, y)| merkez + vec2((x - cx) as f32, -(y - ky) as f32) * olcek)
                 .collect();
-            let kalem = Stroke::new(2.0, Color32::from_gray(120));
+            let kalem = Stroke::new(2.0_f32, Color32::from_gray(120));
             painter.extend(egui::Shape::dashed_line(&nokta, kalem, 7.0, 4.0));
         }
     }
@@ -2469,7 +2469,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
         if *i == s.secili {
             yer_secili = Some((cx, kayma_y));
         }
-        let kalinlik = if *i == s.secili { 3.8 } else { 1.6 };
+        let kalinlik: f32 = if *i == s.secili { 3.8 } else { 1.6 };
         for c in cizgiler {
             let nokta: Vec<Pos2> = c
                 .iter()
@@ -2576,7 +2576,10 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
                     } else {
                         kutu.left_center()
                     };
-                    painter.line_segment([orta, uc], Stroke::new(0.8, Color32::from_gray(150)));
+                    painter.line_segment(
+                        [orta, uc],
+                        Stroke::new(0.8_f32, Color32::from_gray(150)),
+                    );
                     painter.rect_filled(kutu, 3.0, Color32::WHITE);
                     painter.galley(kutu.min + vec2(3.0, 1.0), yazi, kirmizi);
                 }
