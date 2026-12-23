@@ -1011,6 +1011,35 @@ fn yaz_sayi(v: f64, cm: bool, mm: bool) -> String {
     }
 }
 
+/// Fare tekerleği deltasını okur ve hücre üzerinde tüketerek ScrollArea'nın kaymasını engeller.
+fn tekerlek_adimi(ui: &egui::Ui, rect: egui::Rect, adim: f64) -> f64 {
+    let uzerinde = ui
+        .input(|i| i.pointer.hover_pos())
+        .is_some_and(|pos| rect.contains(pos));
+    if !uzerinde {
+        return 0.0;
+    }
+    let delta_y = ui.ctx().input_mut(|i| {
+        let d = if i.raw_scroll_delta.y.abs() > 0.0 {
+            i.raw_scroll_delta.y
+        } else {
+            i.smooth_scroll_delta.y
+        };
+        if d.abs() > 0.0 {
+            i.raw_scroll_delta.y = 0.0;
+            i.smooth_scroll_delta.y = 0.0;
+        }
+        d
+    });
+    if delta_y.abs() > 0.0 {
+        let yon = if delta_y > 0.0 { 1.0 } else { -1.0 };
+        ui.ctx().request_repaint();
+        yon * adim
+    } else {
+        0.0
+    }
+}
+
 fn numeric(
     ui: &mut egui::Ui,
     deger: &mut f64,
@@ -1032,12 +1061,9 @@ fn numeric(
                 .max_decimals(2)
                 .suffix(ek),
         );
-        if resp.hovered() {
-            let teker = ui.input(|i| i.smooth_scroll_delta.y);
-            if teker.abs() > 0.0 {
-                let yon = if teker > 0.0 { 1.0 } else { -1.0 };
-                *deger = (*deger + yon * adim).clamp(en_az, en_cok);
-            }
+        let fark = tekerlek_adimi(ui, resp.rect, adim);
+        if fark != 0.0 {
+            *deger = (*deger + fark).clamp(en_az, en_cok);
         }
         if ui.add_sized(vec2(22.0, 22.0), egui::Button::new("+")).clicked() {
             *deger = (*deger + adim).min(en_cok);
@@ -1046,7 +1072,7 @@ fn numeric(
     *deger != onceki
 }
 
-/// Satır tablosundaki sayısal hücreler: sürükleme, tıklama ve üzerine gelince tekerlek ile artıp eksilir.
+/// Satır tablosundaki tüm sayısal hücreler: sürükleme, tıklama ve fare tekerleği ile artıp eksilir.
 fn satir_hucre_numeric(
     ui: &mut egui::Ui,
     aktif: bool,
@@ -1056,22 +1082,22 @@ fn satir_hucre_numeric(
     ondalik: usize,
 ) -> bool {
     let onceki = *deger;
-    ui.add_enabled_ui(aktif, |ui| {
-        let resp = ui.add(
-            egui::DragValue::new(deger)
-                .speed(adim * 0.25)
-                .range(en_az..=en_cok)
-                .max_decimals(ondalik),
-        );
-        if aktif && resp.hovered() {
-            let teker = ui.input(|i| i.smooth_scroll_delta.y);
-            if teker.abs() > 0.5 {
-                let yon = if teker > 0.0 { 1.0 } else { -1.0 };
-                *deger = (*deger + yon * adim).clamp(en_az, en_cok);
-                ui.ctx().request_repaint();
-            }
+    let resp = ui
+        .add_enabled_ui(aktif, |ui| {
+            ui.add(
+                egui::DragValue::new(deger)
+                    .speed(adim * 0.25)
+                    .range(en_az..=en_cok)
+                    .max_decimals(ondalik),
+            )
+        })
+        .inner;
+    if aktif {
+        let fark = tekerlek_adimi(ui, resp.rect, adim);
+        if fark != 0.0 {
+            *deger = (*deger + fark).clamp(en_az, en_cok);
         }
-    });
+    }
     (*deger - onceki).abs() > 1e-6
 }
 
