@@ -3847,6 +3847,14 @@ impl KalipEditorApp {
         // 1. Floating `Kesim:` Graphics Window
         self.graphics_win.show(ctx, &self.doc, geom, &mut self.state);
 
+        // Beden Seti penceresi; istenen bedenler yeni sekme olarak açılır.
+        if !self.compare.active {
+            let bedenler = crate::ui::beden_seti::show(ctx, &mut self.doc, &mut self.undo);
+            for belge in bedenler {
+                self.push_and_activate_new_slot(belge);
+            }
+        }
+
         // 2. Curve / Line Editor Modal (drawn BEFORE LinePropsDialog so both stay open simultaneously with LineProps on top)
         self.curve_editor_dlg
             .show(ctx, &mut self.doc, &mut self.undo, &mut self.state);
@@ -5593,6 +5601,13 @@ fn show_side_menu(
                         Color32::from_rgb(0x16, 0x8A, 0x45),
                         Color32::from_rgb(0xC6, 0x28, 0x28),
                     );
+
+                    // Beden seti: XS–XXL oranlı büyütme/küçültme penceresi.
+                    let beden_rengi = Color32::from_rgb(0xD8, 0x43, 0x15);
+                    if side_button(ui, tr_en("Beden Seti", "Size Set"), beden_rengi, edit) {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(egui::Id::new("beden_seti_acik"), true));
+                    }
 
                     // En alttaki "Ölçü" butonu: ilmek/may hesap formunu açar.
                     if side_button(ui, tr_en("Ölçü", "Measure"), blue, true) {
