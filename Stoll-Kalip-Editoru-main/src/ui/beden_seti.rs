@@ -517,22 +517,25 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
         ctx.request_repaint();
     }
 
-    let ekran = ctx.screen_rect().size();
-    egui::Window::new("Beden Seti")
-        .id(egui::Id::new("beden_seti_penceresi_v3"))
-        .open(&mut acik)
-        .default_pos(egui::pos2(10.0, 30.0))
-        .default_size(vec2((ekran.x - 40.0).min(1200.0), (ekran.y - 90.0).min(700.0)))
-        .min_size(vec2(640.0, 320.0))
-        .max_size(vec2(ekran.x - 16.0, ekran.y - 50.0))
-        .collapsible(true)
-        .resizable(true)
-        .show(ctx, |ui| {
+    // Ayrı bir Windows penceresi: başlığından tutup 2. ekrana taşınabilir
+    let pencere = egui::ViewportBuilder::default()
+        .with_title("Beden Seti")
+        .with_inner_size([1150.0, 680.0])
+        .with_min_inner_size([640.0, 360.0]);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("beden_seti_ayri_pencere"),
+        pencere,
+        |ctx, _| {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                acik = false;
+            }
+            let ekran = ctx.screen_rect().size();
+            egui::CentralPanel::default().show(ctx, |ui| {
             buyuk_yazi(ui);
             beden_secici(ui, s);
             ui.separator();
             // Küçük ekranda taşmasın: sol sütun kendi içinde kayar
-            let yukseklik = ui.available_height().min(ekran.y - 190.0).max(240.0);
+            let yukseklik = ui.available_height().min(ekran.y - 70.0).max(240.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(360.0);
@@ -572,7 +575,9 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                     }
                 });
             });
-        });
+            });
+        },
+    );
     let Eylem { uygula, ac_secili, ac_hepsi, kaydet_secili, kaydet_hepsi } = e;
 
     if let Some((_, _, liste)) = &s.onbellek {
