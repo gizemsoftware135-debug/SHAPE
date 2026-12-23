@@ -1919,7 +1919,7 @@ fn show_lines_grid_for_side(
                                         toggle_row_selection(state, r);
                                         state.focused_cell = Some((r, vis_ci));
                                         flush_pending = true;
-                                    } else {
+                                                                      } else {
                                         state.select_single_row(r);
                                         state.focused_cell = Some((r, vis_ci));
                                         if col == LineCol::Function && !read_only_mirrored {
@@ -1927,6 +1927,26 @@ fn show_lines_grid_for_side(
                                                 line_idx: r,
                                                 initial_tab: line_function_default_tab(func_id),
                                             });
+                                        } else if !read_only_mirrored
+                                            && matches!(col, LineCol::Rows | LineCol::Stitches)
+                                        {
+                                            let delta = if modifiers.alt { -1 } else { 1 };
+                                            let (rows_d, sts_d) = if col == LineCol::Rows {
+                                                (delta, 0)
+                                            } else {
+                                                (0, delta)
+                                            };
+                                            flush_pending = true;
+                                            let _ = crate::ui::beden_seti::uygula_cizgi_adimi(
+                                                ui.ctx(),
+                                                doc,
+                                                undo,
+                                                elem_idx,
+                                                side,
+                                                r,
+                                                rows_d,
+                                                sts_d,
+                                            );
                                         } else if editable {
                                             let x_sign = doc
                                                 .elements
@@ -1947,6 +1967,7 @@ fn show_lines_grid_for_side(
                                             pending_start_edit = Some((r, vis_ci, init));
                                         }
                                     }
+
                                 }
                                 if resp.double_clicked() && !editable && col != LineCol::Function && !read_only_mirrored {
                                     state.active_table_side = side;
