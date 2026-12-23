@@ -53,6 +53,8 @@ struct ElemanAyar {
 #[derive(Clone, PartialEq)]
 struct Ayar {
     baz: usize,
+    /// İsteğe bağlı baz (S) kilidi: true ise S bazdan ayrılmadan önce kilit uyarısı/kontrolü uygulanır.
+    baz_sabit: bool,
     elemanlar: Vec<ElemanAyar>,
     /// Yeni ilmek yoğunluğu (1 cm en'de ilmek, 1 cm boy'da may). None: kalıbın kendi yoğunluğu.
     yog: Option<(f64, f64)>,
@@ -113,6 +115,7 @@ impl Default for Durum {
         Self {
             ayar: Ayar {
                 baz: 1,
+                baz_sabit: false,
                 elemanlar: Vec::new(),
                 yog: None,
             },
@@ -453,6 +456,59 @@ fn buyuk_yazi(ui: &mut egui::Ui) {
     stil.spacing.icon_width = 16.0;
 }
 
+fn eylem_butonu(
+    ui: &mut egui::Ui,
+    acik: bool,
+    ikon: &str,
+    baslik: &str,
+    alt_etiket: &str,
+    vurgu: Color32,
+    dolgu: Color32,
+) -> bool {
+    let text_color = if acik {
+        vurgu
+    } else {
+        Color32::from_gray(140)
+    };
+    let border_color = if acik {
+        vurgu
+    } else {
+        Color32::from_gray(190)
+    };
+    let bg_color = if acik {
+        dolgu
+    } else {
+        Color32::from_gray(245)
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        &format!("{ikon} {baslik}"),
+        0.0,
+        egui::TextFormat {
+            font_id: egui::FontId::proportional(14.0),
+            color: text_color,
+            ..Default::default()
+        },
+    );
+    if !alt_etiket.is_empty() {
+        job.append(
+            &format!("\n{alt_etiket}"),
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(11.0),
+                color: text_color.linear_multiply(0.82),
+                ..Default::default()
+            },
+        );
+    }
+    let buton = egui::Button::new(job)
+        .fill(bg_color)
+        .stroke(Stroke::new(1.8, border_color))
+        .corner_radius(6.0)
+        .min_size(vec2(204.0, 40.0));
+    ui.add_enabled(acik, buton).clicked()
+}
+
 fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
     ui.horizontal_wrapped(|ui| {
         for i in 0..6 {
@@ -469,7 +525,8 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
             let buton = egui::Button::new(yazi)
                 .fill(if secili { RENKLER[i] } else { Color32::WHITE })
                 .stroke(Stroke::new(2.0, RENKLER[i]))
-                .min_size(vec2(72.0, 28.0));
+                .corner_radius(6.0)
+                .min_size(vec2(76.0, 30.0));
             if ui.add(buton).clicked() {
                 s.secili = i;
                 s.goster[i] = true;
@@ -718,30 +775,111 @@ fn ust_panel(
     ui.horizontal_wrapped(|ui| {
         ui.strong("Orijinal:");
         for i in 0..6 {
-            if ui.radio(s.ayar.baz == i, ADLAR[i]).clicked() && s.ayar.baz != i {
-                s.ayar.baz = i;
+            let kilitli_s = s.ayar.baz_sabit && s.ayar.baz == 1 && i != 1;
+            let mut radio = ui.radio(s.ayar.baz == i, ADLAR[i]);
+            if kilitli_s {
+                radio = radio.on_hover_text("S baz kilidi açık; değiştirmek için S kilidini açın.");
+            }
+            if radio.clicked() && s.ayar.baz != i {
+                if kilitli_s {
+                    s.mesaj = "S baz bedeni kilitli. Değiştirmek için 'S kilidi'ni açın.".to_string();
+                } else {
+                    s.ayar.baz = i;
+                    s.adimdan_doldur();
+                    s.mesaj = format!("Baz beden {} olarak güncellendi.", ADLAR[i]);
+                }
+            }
+        }
+        let kilit_etiket = if s.ayar.baz_sabit {
+            "🔒 S kilidi"
+        } else {
+            "🔓 S serbest"
+        };
+        if ui
+            .selectable_label(s.ayar.baz_sabit, kilit_etiket)
+            .on_hover_text("İsteğe bağlı: S baz bedenini kilitle veya serbest bırak")
+            .clicked()
+        {
+            s.ayar.baz_sabit = !s.ayar.baz_sabit;
+            if s.ayar.baz_sabit && s.ayar.baz != 1 {
+                s.ayar.baz = 1;
                 s.adimdan_doldur();
             }
         }
     });
     ui.separator();
-    let buton = |ui: &mut egui::Ui, acik: bool, metin: String| {
-        ui.add_enabled(acik, egui::Button::new(metin).min_size(vec2(196.0, 28.0)))
-            .clicked()
-    };
-    egui::Grid::new("islemler").num_columns(2).show(ui, |ui| {
-        e.uygula |= buton(ui, true, format!("✔ {ad} forma uygula"));
-        e.kaydet_secili |= buton(ui, true, format!("💾 {ad} kaydet"));
-        ui.end_row();
-        e.geri |= buton(ui, geri_var, "↶ Geri Al".to_string());
-        e.ileri |= buton(ui, ileri_var, "↷ İleri Al".to_string());
-        ui.end_row();
-        e.ac_secili |= buton(ui, true, format!("{ad} yeni sekme"));
-        e.ac_hepsi |= buton(ui, true, "Tümü yeni sekme".to_string());
-        ui.end_row();
-        e.kaydet_hepsi |= buton(ui, true, "💾 Tümünü kaydet".to_string());
-        ui.end_row();
-    });
+    egui::Grid::new("islemler")
+        .num_columns(2)
+        .spacing(vec2(8.0, 6.0))
+        .show(ui, |ui| {
+            e.uygula |= eylem_butonu(
+                ui,
+                true,
+                "✔",
+                &format!("{ad} uygula"),
+                "Ana forma işle",
+                Color32::from_rgb(0x1B, 0x5E, 0x20),
+                Color32::from_rgb(0xE8, 0xF5, 0xE9),
+            );
+            e.kaydet_secili |= eylem_butonu(
+                ui,
+                true,
+                "💾",
+                &format!("{ad} kaydet"),
+                "Tek beden dosyası",
+                Color32::from_rgb(0x0D, 0x47, 0xA1),
+                Color32::from_rgb(0xE3, 0xF2, 0xFD),
+            );
+            ui.end_row();
+            e.geri |= eylem_butonu(
+                ui,
+                geri_var,
+                "↶",
+                "Geri Al",
+                "Önceki hal",
+                Color32::from_rgb(0x37, 0x47, 0x4F),
+                Color32::from_rgb(0xF5, 0xF7, 0xF8),
+            );
+            e.ileri |= eylem_butonu(
+                ui,
+                ileri_var,
+                "↷",
+                "İleri Al",
+                "Sonraki hal",
+                Color32::from_rgb(0x37, 0x47, 0x4F),
+                Color32::from_rgb(0xF5, 0xF7, 0xF8),
+            );
+            ui.end_row();
+            e.ac_secili |= eylem_butonu(
+                ui,
+                true,
+                "⧉",
+                &format!("{ad} sekme"),
+                "Yeni sekmede aç",
+                Color32::from_rgb(0x4A, 0x14, 0x8C),
+                Color32::from_rgb(0xF3, 0xE5, 0xF5),
+            );
+            e.ac_hepsi |= eylem_butonu(
+                ui,
+                true,
+                "⧉",
+                "Tümü sekme",
+                "XS–XXL yeni sekme",
+                Color32::from_rgb(0x31, 0x1B, 0x92),
+                Color32::from_rgb(0xED, 0xE7, 0xF6),
+            );
+            ui.end_row();
+            e.kaydet_hepsi |= eylem_butonu(
+                ui,
+                true,
+                "🗂",
+                "Tümünü kaydet",
+                "Klasöre 6 beden",
+                Color32::from_rgb(0xBF, 0x36, 0x0C),
+                Color32::from_rgb(0xFB, 0xE9, 0xE7),
+            );
+            ui.end_row();
+        });
     if !s.mesaj.is_empty() {
         ui.label(&s.mesaj);
     }
