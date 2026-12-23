@@ -195,6 +195,68 @@ fn visible_line_cols(state: &UiState) -> Vec<(LineCol, f32)> {
 
 /// Render the Stacked Dual Tables (`Sol çizgiler` on top, `Sağ çizgiler` directly below;
 /// or `Sol işaretler` + `Sağ işaretler` in Markers mode) matching Modern Light Studio layout.
+/// 2., 3. ve sonraki elemanları numeric ile sola (−) / sağa (+) taşır.
+fn show_element_move_bar(
+    ui: &mut Ui,
+    doc: &mut FormDocument,
+    undo: &mut UndoStack,
+    state: &UiState,
+) {
+    let idx = state.selected_elem;
+    if idx == 0 || idx >= doc.elements.len() {
+        return;
+    }
+    let is_mm = doc.header.input_format == InputFormat::Mm;
+    let st_mm = doc.header.density_base_mm.max(1.0) / doc.header.density_x.max(0.01);
+    let old = if is_mm {
+        doc.elements[idx].offset_x_mm
+    } else {
+        doc.elements[idx].offset_x_stitches
+    };
+    let mut value = old;
+    let mut start_undo = false;
+    ui.horizontal(|ui| {
+        ui.strong(format!(
+            "{}. {}:",
+            idx + 1,
+            tr_en("eleman sola / sağa", "element left / right")
+        ));
+        if ui.button("◀").clicked() {
+            value -= 1.0;
+            start_undo = true;
+        }
+        let resp = ui.add(
+            egui::DragValue::new(&mut value)
+                .speed(0.25)
+                .max_decimals(if is_mm { 1 } else { 0 })
+                .suffix(if is_mm { " mm" } else { tr_en(" ilmek", " st") }),
+        );
+        start_undo |= resp.drag_started() || (resp.changed() && !resp.dragged());
+        if ui.button("▶").clicked() {
+            value += 1.0;
+            start_undo = true;
+        }
+    });
+    if start_undo {
+        undo.push(tr_en("Eleman taşıma", "Move element"), doc);
+    }
+    if value != old {
+        let delta = value - old;
+        let (d_st, d_mm) = if is_mm {
+            ((delta / st_mm).round(), delta)
+        } else {
+            (delta.round(), delta.round() * st_mm)
+        };
+        let el = &mut doc.elements[idx];
+        el.offset_x_mm += d_mm;
+        el.offset_x_mm_base += d_mm;
+        el.offset_x_stitches += d_st;
+        el.offset_x_stitches_base += d_st;
+        auto_sync_closing_lines(doc);
+        doc.dirty = true;
+    }
+}
+
 pub fn show_grid_area(
     ui: &mut Ui,
     doc: &mut FormDocument,
@@ -203,6 +265,7 @@ pub fn show_grid_area(
     catalog: &StollCatalog,
     actions: &mut Vec<AppAction>,
 ) {
+    show_element_move_bar(ui, doc, undo, state);
     let elem = doc.elements.get(state.selected_elem);
     let mirrored = elem.map(|e| e.mirrored).unwrap_or(true);
     let avail_h = ui.available_height();
@@ -3949,13 +4012,13 @@ fn is_line_cell_editable(
     match col {
         LineCol::No
         | LineCol::LineEditor
-        | LineCol::StepY
-        | LineCol::StepX
-        | LineCol::Factor
         | LineCol::RestY
         | LineCol::RestX
-        | LineCol::Function
-        | LineCol::Group => false,
+        | LineCol::Function => false,
+        LineCol::StepY | LineCol::StepX | LineCol::Factor => {
+            !has_curve && !is_base_row && !is_closing
+        }
+        LineCol::Group => true,
         LineCol::Rows => !has_curve && !is_base_row,
         LineCol::Stitches => !has_curve && !is_closing,
         LineCol::WidthNarrow => {
