@@ -265,6 +265,7 @@ fn yaz(beden: &FormDocument, yol: &Path) -> Result<(), String> {
     Ok(())
 }
 
+
 /// Var olan dosyanın üzerine yazmamak için _2, _3 … ekler.
 fn bos_yol(klasor: &Path, ad: &str, uz: &str) -> PathBuf {
     let mut yol = klasor.join(format!("{ad}.{uz}"));
@@ -311,546 +312,573 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
     ui.horizontal_wrapped(|ui| {
         for i in 0..6 {
             let secili = s.secili == i;
-let ad = if s.ayar.baz == i {
-format!("{} (baz)", ADLAR[i])
-} else {
-ADLAR[i].to_string()
-};
-let yazi = egui::RichText::new(ad)
-.size(16.0)
-.strong()
-.color(if secili { Color32::WHITE } else { RENKLER[i] });
-let buton = egui::Button::new(yazi)
-.fill(if secili { RENKLER[i] } else { Color32::WHITE })
-.stroke(Stroke::new(2.0, RENKLER[i]))
-.min_size(vec2(72.0, 28.0));
-if ui.add(buton).clicked() {
-s.secili = i;
-s.goster[i] = true;
+            let ad = if s.ayar.baz == i {
+                format!("{} (baz)", ADLAR[i])
+            } else {
+                ADLAR[i].to_string()
+            };
+            let yazi = egui::RichText::new(ad)
+                .size(16.0)
+                .strong()
+                .color(if secili { Color32::WHITE } else { RENKLER[i] });
+            let buton = egui::Button::new(yazi)
+                .fill(if secili { RENKLER[i] } else { Color32::WHITE })
+                .stroke(Stroke::new(2.0, RENKLER[i]))
+                .min_size(vec2(72.0, 28.0));
+            if ui.add(buton).clicked() {
+                s.secili = i;
+                s.goster[i] = true;
+            }
+        }
+    });
 }
-}
-});
-}
+
 fn baslik(ui: &mut egui::Ui, metin: &str) {
-ui.add_space(2.0);
-ui.label(egui::RichText::new(metin).size(15.0).strong());
+    ui.add_space(2.0);
+    ui.label(egui::RichText::new(metin).size(15.0).strong());
 }
+
 fn genis_buton(ui: &mut egui::Ui, metin: &str, renk: Color32) -> bool {
-let yazi = egui::RichText::new(metin).color(Color32::WHITE).strong();
-ui.add_sized(vec2(340.0, 26.0), egui::Button::new(yazi).fill(renk))
-.clicked()
+    let yazi = egui::RichText::new(metin).color(Color32::WHITE).strong();
+    ui.add_sized(vec2(340.0, 26.0), egui::Button::new(yazi).fill(renk))
+        .clicked()
 }
+
 fn sol_panel(
-ui: &mut egui::Ui,
-s: &mut Durum,
-doc: &FormDocument,
-e: &mut Eylem,
-(geri_var, ileri_var): (bool, bool),
+    ui: &mut egui::Ui,
+    s: &mut Durum,
+    doc: &FormDocument,
+    e: &mut Eylem,
+    (geri_var, ileri_var): (bool, bool),
 ) {
-let secili = s.secili;
-let ad = ADLAR[secili];
-// Her bedenin (en cm, boy cm, ilmek, may) sonucu
-let sonuc: Vec<(f64, f64, i32, i32)> = s
-.onbellek
-.as_ref()
-.map(|(_, _, l)| {
-l.iter()
-.map(|(d, g)| {
-let (en, boy) = olculer(g);
-(en / 10.0, boy / 10.0, mm_to_stitches(en, &d.header), mm_to_rows(boy, &d.header))
-})
-.collect()
-})
-.unwrap_or_default();
-ui.group(|ui| {
-if let Some(&(en, boy, ilmek, may)) = sonuc.get(secili) {
-ui.label(egui::RichText::new(format!("{ad} bedeni")).size(17.0).strong().color(RENKLER[secili]));
-ui.label(format!("En {en:.1} cm  •  Boy {boy:.1} cm"));
-ui.label(format!("{ilmek} ilmek  •  {may} may"));
+    let secili = s.secili;
+    let ad = ADLAR[secili];
+
+    // Her bedenin (en cm, boy cm, ilmek, may) sonucu
+    let sonuc: Vec<(f64, f64, i32, i32)> = s
+        .onbellek
+        .as_ref()
+        .map(|(_, _, l)| {
+            l.iter()
+                .map(|(d, g)| {
+                    let (en, boy) = olculer(g);
+                    (en / 10.0, boy / 10.0, mm_to_stitches(en, &d.header), mm_to_rows(boy, &d.header))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    ui.group(|ui| {
+        if let Some(&(en, boy, ilmek, may)) = sonuc.get(secili) {
+            ui.label(egui::RichText::new(format!("{ad} bedeni")).size(17.0).strong().color(RENKLER[secili]));
+            ui.label(format!("En {en:.1} cm  •  Boy {boy:.1} cm"));
+            ui.label(format!("{ilmek} ilmek  •  {may} may"));
+        }
+        let serbest = s.ayar.baz != secili;
+        if !serbest {
+            ui.label("Bu baz beden: orijinal kalıp.");
+        }
+        ui.add_enabled_ui(serbest, |ui| {
+            egui::Grid::new("secili_oranlar").num_columns(2).show(ui, |ui| {
+                let a = &mut s.ayar;
+                for (etiket, deger) in [
+                    ("Gövde en", &mut a.en[secili]),
+                    ("Gövde boy", &mut a.boy[secili]),
+                    ("Yaka açıklığı", &mut a.yaka_en[secili]),
+                    ("Yaka düşüklüğü", &mut a.yaka_boy[secili]),
+                ] {
+                    ui.label(etiket);
+                    ui.add(
+                        egui::Slider::new(deger, -40.0..=60.0)
+                            .clamping(egui::SliderClamping::Never)
+                            .max_decimals(1)
+                            .suffix(" %"),
+                    );
+                    ui.end_row();
+                }
+            });
+        });
+    });
+
+    baslik(ui, "İlmek yoğunluğu (1 cm)");
+    let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
+    ui.horizontal(|ui| {
+        ui.label("En:");
+        let a = ui.add(egui::DragValue::new(&mut x).speed(0.05).range(0.1..=50.0).max_decimals(2).suffix(" ilmek"));
+        ui.label("Boy:");
+        let b = ui.add(egui::DragValue::new(&mut y).speed(0.05).range(0.1..=50.0).max_decimals(2).suffix(" may"));
+        if a.changed() || b.changed() {
+            s.ayar.yog = Some((x, y));
+        }
+        if ui.button("Sıfırla").clicked() {
+            s.ayar.yog = None;
+        }
+    });
+
+    baslik(ui, "Orijinal kalıp hangi beden?");
+    ui.horizontal_wrapped(|ui| {
+        for i in 0..6 {
+            if ui.radio(s.ayar.baz == i, ADLAR[i]).clicked() && s.ayar.baz != i {
+                s.ayar.baz = i;
+                s.adimdan_doldur();
+            }
+        }
+    });
+
+    baslik(ui, "Ana form");
+    if genis_buton(ui, &format!("✔ {ad} bedenini ana forma uygula"), Color32::from_rgb(0x37, 0x47, 0x4F)) {
+        e.uygula = true;
+    }
+    ui.horizontal(|ui| {
+        if ui.add_enabled(geri_var, egui::Button::new("↶ Geri Al")).clicked() {
+            e.geri = true;
+        }
+        if ui.add_enabled(ileri_var, egui::Button::new("↷ İleri Al")).clicked() {
+            e.ileri = true;
+        }
+    });
+
+    baslik(ui, "Kaydet");
+    if genis_buton(ui, &format!("💾 {ad} bedenini kaydet"), RENKLER[secili]) {
+        e.kaydet_secili = true;
+    }
+    if genis_buton(ui, "💾 Gösterilen bedenlerin hepsini kaydet", Color32::from_rgb(0x16, 0x8A, 0x45)) {
+        e.kaydet_hepsi = true;
+    }
+    if !s.mesaj.is_empty() {
+        ui.label(&s.mesaj);
+    }
+
+    baslik(ui, "Tüm bedenler");
+    egui::Grid::new("beden_tablo").striped(true).spacing(vec2(18.0, 2.0)).show(ui, |ui| {
+        for b in ["Beden", "En cm", "Boy cm", "İlmek", "May"] {
+            ui.strong(b);
+        }
+        ui.end_row();
+        for (i, &(en, boy, ilmek, may)) in sonuc.iter().enumerate() {
+            let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
+            if ui.selectable_label(secili == i, ad).clicked() {
+                s.secili = i;
+                s.goster[i] = true;
+            }
+            ui.label(format!("{en:.1}"));
+            ui.label(format!("{boy:.1}"));
+            ui.label(ilmek.to_string());
+            ui.label(may.to_string());
+            ui.end_row();
+        }
+    });
+
+    ui.collapsing("Beden arası artış (hepsine uygula)", |ui| {
+        egui::Grid::new("adimlar").num_columns(2).show(ui, |ui| {
+            for (etiket, deger) in [
+                ("Gövde en", &mut s.adim_en),
+                ("Gövde boy", &mut s.adim_boy),
+                ("Yaka açıklığı", &mut s.adim_yaka_en),
+                ("Yaka düşüklüğü", &mut s.adim_yaka_boy),
+            ] {
+                ui.label(etiket);
+                ui.add(egui::DragValue::new(deger).speed(0.1).range(0.0..=30.0).suffix(" %"));
+                ui.end_row();
+            }
+        });
+        if ui.button("Tüm bedenlere uygula").clicked() {
+            s.adimdan_doldur();
+        }
+    });
+    ui.collapsing("Elemanlar (yaka seçimi)", |ui| {
+        egui::Grid::new("elemanlar").num_columns(3).show(ui, |ui| {
+            for i in 0..s.ayar.haric.len() {
+                ui.label(format!("Eleman {}", i + 1));
+                let mut dahil = !s.ayar.haric[i];
+                ui.checkbox(&mut dahil, "Ölçeklensin");
+                s.ayar.haric[i] = !dahil;
+                ui.checkbox(&mut s.ayar.yaka[i], "Yaka");
+                ui.end_row();
+            }
+        });
+    });
+    ui.collapsing("Diğer işlemler", |ui| {
+        if ui.button(format!("{ad} bedenini yeni sekmede aç")).clicked() {
+            e.ac_secili = true;
+        }
+        if ui.button("Tüm bedenleri yeni sekmelerde aç").clicked() {
+            e.ac_hepsi = true;
+        }
+    });
 }
-let serbest = s.ayar.baz != secili;
-if !serbest {
-ui.label("Bu baz beden: orijinal kalıp.");
-}
-ui.add_enabled_ui(serbest, |ui| {
-egui::Grid::new("secili_oranlar").num_columns(2).show(ui, |ui| {
-let a = &mut s.ayar;
-for (etiket, deger) in [
-("Gövde en", &mut a.en[secili]),
-("Gövde boy", &mut a.boy[secili]),
-("Yaka açıklığı", &mut a.yaka_en[secili]),
-("Yaka düşüklüğü", &mut a.yaka_boy[secili]),
-] {
-ui.label(etiket);
-ui.add(
-egui::Slider::new(deger, -40.0..=60.0)
-.clamping(egui::SliderClamping::Never)
-.max_decimals(1)
-.suffix(" %"),
-);
-ui.end_row();
-}
-});
-});
-});
-baslik(ui, "İlmek yoğunluğu (1 cm)");
-let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
-ui.horizontal(|ui| {
-ui.label("En:");
-let a = ui.add(egui::DragValue::new(&mut x).speed(0.05).range(0.1..=50.0).max_decimals(2).suffix(" ilmek"));
-ui.label("Boy:");
-let b = ui.add(egui::DragValue::new(&mut y).speed(0.05).range(0.1..=50.0).max_decimals(2).suffix(" may"));
-if a.changed() || b.changed() {
-s.ayar.yog = Some((x, y));
-}
-if ui.button("Sıfırla").clicked() {
-s.ayar.yog = None;
-}
-});
-baslik(ui, "Orijinal kalıp hangi beden?");
-ui.horizontal_wrapped(|ui| {
-for i in 0..6 {
-if ui.radio(s.ayar.baz == i, ADLAR[i]).clicked() && s.ayar.baz != i {
-s.ayar.baz = i;
-s.adimdan_doldur();
-}
-}
-});
-baslik(ui, "Ana form");
-if genis_buton(ui, &format!("✔ {ad} bedenini ana forma uygula"), Color32::from_rgb(0x37, 0x47, 0x4F)) {
-e.uygula = true;
-}
-ui.horizontal(|ui| {
-if ui.add_enabled(geri_var, egui::Button::new("↶ Geri Al")).clicked() {
-e.geri = true;
-}
-if ui.add_enabled(ileri_var, egui::Button::new("↷ İleri Al")).clicked() {
-e.ileri = true;
-}
-});
-baslik(ui, "Kaydet");
-if genis_buton(ui, &format!("💾 {ad} bedenini kaydet"), RENKLER[secili]) {
-e.kaydet_secili = true;
-}
-if genis_buton(ui, "💾 Gösterilen bedenlerin hepsini kaydet", Color32::from_rgb(0x16, 0x8A, 0x45)) {
-e.kaydet_hepsi = true;
-}
-if !s.mesaj.is_empty() {
-ui.label(&s.mesaj);
-}
-baslik(ui, "Tüm bedenler");
-egui::Grid::new("beden_tablo").striped(true).spacing(vec2(18.0, 2.0)).show(ui, |ui| {
-for b in ["Beden", "En cm", "Boy cm", "İlmek", "May"] {
-ui.strong(b);
-}
-ui.end_row();
-for (i, &(en, boy, ilmek, may)) in sonuc.iter().enumerate() {
-let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
-if ui.selectable_label(secili == i, ad).clicked() {
-s.secili = i;
-s.goster[i] = true;
-}
-ui.label(format!("{en:.1}"));
-ui.label(format!("{boy:.1}"));
-ui.label(ilmek.to_string());
-ui.label(may.to_string());
-ui.end_row();
-}
-});
-ui.collapsing("Beden arası artış (hepsine uygula)", |ui| {
-egui::Grid::new("adimlar").num_columns(2).show(ui, |ui| {
-for (etiket, deger) in [
-("Gövde en", &mut s.adim_en),
-("Gövde boy", &mut s.adim_boy),
-("Yaka açıklığı", &mut s.adim_yaka_en),
-("Yaka düşüklüğü", &mut s.adim_yaka_boy),
-] {
-ui.label(etiket);
-ui.add(egui::DragValue::new(deger).speed(0.1).range(0.0..=30.0).suffix(" %"));
-ui.end_row();
-}
-});
-if ui.button("Tüm bedenlere uygula").clicked() {
-s.adimdan_doldur();
-}
-});
-ui.collapsing("Elemanlar (yaka seçimi)", |ui| {
-egui::Grid::new("elemanlar").num_columns(3).show(ui, |ui| {
-for i in 0..s.ayar.haric.len() {
-ui.label(format!("Eleman {}", i + 1));
-let mut dahil = !s.ayar.haric[i];
-ui.checkbox(&mut dahil, "Ölçeklensin");
-s.ayar.haric[i] = !dahil;
-ui.checkbox(&mut s.ayar.yaka[i], "Yaka");
-ui.end_row();
-}
-});
-});
-ui.collapsing("Diğer işlemler", |ui| {
-if ui.button(format!("{ad} bedenini yeni sekmede aç")).clicked() {
-e.ac_secili = true;
-}
-if ui.button("Tüm bedenleri yeni sekmelerde aç").clicked() {
-e.ac_hepsi = true;
-}
-});
-}
+
 /// Butona basıldıktan sonra her karede çağrılır.
 /// Dönen belgeler yeni sekme olarak açılmalıdır.
-pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -> Vec {
-let acik_id = egui::Id::new("beden_seti_acik");
-let mut yeni_belgeler = Vec::new();
-if !ctx.data(|d| d.get_temp::(acik_id).unwrap_or(false)) {
-return yeni_belgeler;
+pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -> Vec<FormDocument> {
+    let acik_id = egui::Id::new("beden_seti_acik");
+    let mut yeni_belgeler = Vec::new();
+    if !ctx.data(|d| d.get_temp::<bool>(acik_id).unwrap_or(false)) {
+        return yeni_belgeler;
+    }
+    let kutu = ctx.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(egui::Id::new("beden_seti_durum"), || {
+            Arc::new(Mutex::new(Durum::default()))
+        })
+        .clone()
+    });
+    let Ok(mut s) = kutu.lock() else {
+        return yeni_belgeler;
+    };
+    let s = &mut *s;
+    s.ayar.haric.resize(doc.elements.len(), false);
+    for el in doc.elements.iter().skip(s.ayar.yaka.len()) {
+        s.ayar.yaka.push(matches!(el.art_tag_id, 2 | 7)); // yaka elemanı türleri
+    }
+    s.ayar.yaka.truncate(doc.elements.len());
+
+    // Ana formdan veya buradan Geri/İleri Al yapılınca yüzdeler de eski haline döner
+    if let Some(iz) = s.izler.iter().flatten().find(|iz| iz.ayni(doc)) {
+        let degisti = s.onbellek.as_ref().is_some_and(|(d, _, _)| !iz.ayni(d));
+        if degisti {
+            s.ayar = iz.ayar.clone();
+        }
+    }
+    let geri_var = s.izler.iter().any(|p| p[1].ayni(doc));
+    let ileri_var = s.izler.iter().any(|p| p[0].ayni(doc));
+
+    let mut acik = true;
+    let mut e = Eylem::default();
+
+    // Değişmediyse hesabı tekrarlama
+    let guncel = s.onbellek.as_ref().is_some_and(|(d, a, _)| {
+        d.header == doc.header && d.elements == doc.elements && *a == s.ayar
+    });
+    if !guncel {
+        let liste = (0..6)
+            .map(|i| {
+                let d = olcekle(doc, i, &s.ayar);
+                let g = Arc::new(evaluate_document_geometry(&d));
+                (d, g)
+            })
+            .collect();
+        s.onbellek = Some((doc.clone(), s.ayar.clone(), liste));
+        ctx.request_repaint();
+    }
+
+    // Ayrı bir Windows penceresi: başlığından tutup 2. ekrana taşınabilir
+    let pencere = egui::ViewportBuilder::default()
+        .with_title("Beden Seti")
+        .with_inner_size([1150.0, 680.0])
+        .with_min_inner_size([640.0, 360.0])
+        // Dosya penceresi arkada kalmasın diye kayıt sırasında geçici olarak normale döner
+        .with_window_level(if s.bekleyen.is_some() {
+            egui::WindowLevel::Normal
+        } else {
+            egui::WindowLevel::AlwaysOnTop
+        });
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("beden_seti_ayri_pencere"),
+        pencere,
+        |ctx, _| {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                acik = false;
+            }
+            let ekran = ctx.screen_rect().size();
+            let (ctrl_z, ctrl_y) = ctx.input(|i| {
+                let c = i.modifiers.command;
+                (
+                    c && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
+                    c && (i.key_pressed(egui::Key::Y)
+                        || (i.modifiers.shift && i.key_pressed(egui::Key::Z))),
+                )
+            });
+            e.geri |= ctrl_z && geri_var;
+            e.ileri |= ctrl_y && ileri_var;
+            egui::CentralPanel::default().show(ctx, |ui| {
+                buyuk_yazi(ui);
+                beden_secici(ui, s);
+                ui.separator();
+                // Küçük ekranda taşmasın: sol sütun kendi içinde kayar
+                let yukseklik = ui.available_height().min(ekran.y - 70.0).max(240.0);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(360.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("beden_sol")
+                            .max_height(yukseklik)
+                            .show(ui, |ui| sol_panel(ui, s, doc, &mut e, (geri_var, ileri_var)));
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Göster:");
+                            for i in 0..6 {
+                                let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
+                                ui.checkbox(&mut s.goster[i], ad);
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Hizala:");
+                            ui.selectable_value(&mut s.hiza, Hiza::Alt, "Alttan");
+                            ui.selectable_value(&mut s.hiza, Hiza::Orta, "Ortadan");
+                            ui.selectable_value(&mut s.hiza, Hiza::Ust, "Yakadan");
+                            ui.separator();
+                            if ui.button("➕").clicked() {
+                                s.zoom = (s.zoom * 1.25).min(12.0);
+                            }
+                            if ui.button("➖").clicked() {
+                                s.zoom = (s.zoom / 1.25).max(0.2);
+                            }
+                            if ui.button("Sığdır").clicked() {
+                                s.zoom = 1.0;
+                                s.kaydir = egui::Vec2::ZERO;
+                            }
+                        });
+                        if onizleme(ui, s) {
+                            e.kaydet_secili = true;
+                        }
+                    });
+                });
+            });
+        },
+    );
+    let Eylem { uygula, geri, ileri, ac_secili, ac_hepsi, kaydet_secili, kaydet_hepsi } = e;
+    let (mut simdi_secili, mut simdi_hepsi) = (false, false);
+    match s.bekleyen {
+        Some((0, hepsi)) => {
+            s.bekleyen = None;
+            simdi_secili = !hepsi;
+            simdi_hepsi = hepsi;
+        }
+        Some((n, hepsi)) => s.bekleyen = Some((n - 1, hepsi)),
+        None if kaydet_secili || kaydet_hepsi => s.bekleyen = Some((2, kaydet_hepsi)),
+        None => {}
+    }
+    if s.bekleyen.is_some() || simdi_secili || simdi_hepsi {
+        ctx.request_repaint(); // pencere seviyesi sonraki karede geri alınır
+    }
+    let (kaydet_secili, kaydet_hepsi) = (simdi_secili, simdi_hepsi);
+
+    if let Some((_, _, liste)) = &s.onbellek {
+        let hazirla = |i: usize| {
+            let mut d = liste[i].0.clone();
+            d.header.name = format!("{} {}", d.header.name, ADLAR[i]).trim().to_string();
+            d.header.write_protected = false;
+            d.file_path = None; // asıl dosyanın üzerine yazılmasın
+            d.dirty = true;
+            d
+        };
+        if ac_secili {
+            yeni_belgeler.push(hazirla(s.secili));
+        }
+        if ac_hepsi {
+            yeni_belgeler.extend((0..6).map(hazirla));
+        }
+        if kaydet_secili {
+            let i = s.secili;
+            let d = &liste[i].0;
+            let uz = uzanti(d);
+            let _ust = stoll_kalip_editoru::catalog::suspend_topmost_for_native_dialog();
+            let mut pencere = rfd::FileDialog::new()
+                .set_file_name(&format!("{}_{}.{uz}", kok_ad(doc), ADLAR[i]))
+                .add_filter("Stoll Kalıp", &[uz]);
+            if let Some(k) = doc.file_path.as_deref().and_then(Path::parent) {
+                pencere = pencere.set_directory(k);
+            }
+            if let Some(yol) = pencere.save_file() {
+                s.mesaj = match yaz(d, &yol) {
+                    Ok(()) => format!("{} kaydedildi: {}", ADLAR[i], yol.display()),
+                    Err(e) => format!("{}: {e}", ADLAR[i]),
+                };
+            }
+        }
+        if kaydet_hepsi {
+            let _ust = stoll_kalip_editoru::catalog::suspend_topmost_for_native_dialog();
+            let mut pencere = rfd::FileDialog::new().set_title("Bedenlerin kaydedileceği klasör");
+            if let Some(k) = doc.file_path.as_deref().and_then(Path::parent) {
+                pencere = pencere.set_directory(k);
+            }
+            if let Some(klasor) = pencere.pick_folder() {
+                let mut sayi = 0;
+                let mut hatalar = Vec::new();
+                for i in (0..6).filter(|&i| s.goster[i]) {
+                    let d = &liste[i].0;
+                    let ad = format!("{}_{}", kok_ad(doc), ADLAR[i]);
+                    match yaz(d, &bos_yol(&klasor, &ad, uzanti(d))) {
+                        Ok(()) => sayi += 1,
+                        Err(e) => hatalar.push(format!("{}: {e}", ADLAR[i])),
+                    }
+                }
+                s.mesaj = format!("{sayi} beden kaydedildi: {}", klasor.display());
+                if !hatalar.is_empty() {
+                    s.mesaj = format!("{}\n{}", s.mesaj, hatalar.join("\n"));
+                }
+            }
+        }
+        if uygula
+            && (doc.header != liste[s.secili].0.header || doc.elements != liste[s.secili].0.elements)
+        {
+            let onceki = Iz::al(doc, &s.ayar);
+            undo.push("Beden uygula", doc);
+            *doc = liste[s.secili].0.clone();
+            doc.dirty = true;
+            // Uygulanan beden yeni baz olur; yüzdeler ona göre yeniden hesaplanır
+            let a = &mut s.ayar;
+            for dizi in [&mut a.en, &mut a.boy, &mut a.yaka_en, &mut a.yaka_boy] {
+                let yeni_baz = dizi[s.secili];
+                for v in dizi.iter_mut() {
+                    *v = ((100.0 + *v) / (100.0 + yeni_baz) - 1.0) * 100.0;
+                }
+            }
+            s.ayar.baz = s.secili;
+            s.ayar.yog = None; // yeni yoğunluk artık kalıbın kendisinde
+            let sonraki = Iz::al(doc, &s.ayar);
+            if s.izler.last().is_none_or(|p| !p[0].ayni(doc) && !p[1].ayni(doc)) {
+                s.izler.push([onceki, sonraki]);
+            }
+            s.mesaj = format!("{} bedeni ana forma uygulandı.", ADLAR[s.secili]);
+        }
+    }
+    if geri && undo.undo(doc) {
+        doc.dirty = true;
+        if let Some(iz) = s.izler.iter().flatten().find(|iz| iz.ayni(doc)) {
+            s.ayar = iz.ayar.clone();
+        }
+        s.onbellek = None;
+        s.mesaj = "Geri alındı.".to_string();
+        ctx.request_repaint();
+    } else if ileri && undo.redo(doc) {
+        doc.dirty = true;
+        if let Some(iz) = s.izler.iter().flatten().find(|iz| iz.ayni(doc)) {
+            s.ayar = iz.ayar.clone();
+        }
+        s.onbellek = None;
+        s.mesaj = "İleri alındı.".to_string();
+        ctx.request_repaint();
+    }
+    // Yeni sekme açılınca pencere kapanır: yüzdeler yeni bedenin üstüne tekrar binmesin
+    if !acik || ac_secili || ac_hepsi {
+        ctx.data_mut(|d| d.insert_temp(acik_id, false));
+    }
+    yeni_belgeler
 }
-let kutu = ctx.data_mut(|d| {
-d.get_temp_mut_or_insert_with(egui::Id::new("beden_seti_durum"), || {
-Arc::new(Mutex::new(Durum::default()))
-})
-.clone()
-});
-let Ok(mut s) = kutu.lock() else {
-return yeni_belgeler;
-};
-let s = &mut *s;
-s.ayar.haric.resize(doc.elements.len(), false);
-for el in doc.elements.iter().skip(s.ayar.yaka.len()) {
-s.ayar.yaka.push(matches!(el.art_tag_id, 2 | 7)); // yaka elemanı türleri
-}
-s.ayar.yaka.truncate(doc.elements.len());
-// Ana formdan veya buradan Geri/İleri Al yapılınca yüzdeler de eski haline döner
-if let Some(iz) = s.izler.iter().flatten().find(|iz| iz.ayni(doc)) {
-let degisti = s.onbellek.as_ref().is_some_and(|(d, _, _)| !iz.ayni(d));
-if degisti {
-s.ayar = iz.ayar.clone();
-}
-}
-let geri_var = s.izler.iter().any(|p| p[1].ayni(doc));
-let ileri_var = s.izler.iter().any(|p| p[0].ayni(doc));
-let mut acik = true;
-let mut e = Eylem::default();
-// Değişmediyse hesabı tekrarlama
-let guncel = s.onbellek.as_ref().is_some_and(|(d, a, _)| {
-d.header == doc.header && d.elements == doc.elements && *a == s.ayar
-});
-if !guncel {
-let liste = (0..6)
-.map(|i| {
-let d = olcekle(doc, i, &s.ayar);
-let g = Arc::new(evaluate_document_geometry(&d));
-(d, g)
-})
-.collect();
-s.onbellek = Some((doc.clone(), s.ayar.clone(), liste));
-ctx.request_repaint();
-}
-// Ayrı bir Windows penceresi: başlığından tutup 2. ekrana taşınabilir
-let pencere = egui::ViewportBuilder::default()
-.with_title("Beden Seti")
-.with_inner_size([1150.0, 680.0])
-.with_min_inner_size([640.0, 360.0])
-// Dosya penceresi arkada kalmasın diye kayıt sırasında geçici olarak normale döner
-.with_window_level(if s.bekleyen.is_some() {
-egui::WindowLevel::Normal
-} else {
-egui::WindowLevel::AlwaysOnTop
-});
-ctx.show_viewport_immediate(
-egui::ViewportId::from_hash_of("beden_seti_ayri_pencere"),
-pencere,
-|ctx, _| {
-if ctx.input(|i| i.viewport().close_requested()) {
-acik = false;
-}
-let ekran = ctx.screen_rect().size();
-let (ctrl_z, ctrl_y) = ctx.input(|i| {
-let c = i.modifiers.command;
-(
-c && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
-c && (i.key_pressed(egui::Key::Y)
-|| (i.modifiers.shift && i.key_pressed(egui::Key::Z))),
-)
-});
-e.geri |= ctrl_z && geri_var;
-e.ileri |= ctrl_y && ileri_var;
-egui::CentralPanel::default().show(ctx, |ui| {
-buyuk_yazi(ui);
-beden_secici(ui, s);
-ui.separator();
-// Küçük ekranda taşmasın: sol sütun kendi içinde kayar
-let yukseklik = ui.available_height().min(ekran.y - 70.0).max(240.0);
-ui.horizontal_top(|ui| {
-ui.vertical(|ui| {
-ui.set_width(360.0);
-egui::ScrollArea::vertical()
-.id_salt("beden_sol")
-.max_height(yukseklik)
-.show(ui, |ui| sol_panel(ui, s, doc, &mut e, (geri_var, ileri_var)));
-});
-ui.separator();
-ui.vertical(|ui| {
-ui.horizontal_wrapped(|ui| {
-ui.label("Göster:");
-for i in 0..6 {
-let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
-ui.checkbox(&mut s.goster[i], ad);
-}
-});
-ui.horizontal_wrapped(|ui| {
-ui.label("Hizala:");
-ui.selectable_value(&mut s.hiza, Hiza::Alt, "Alttan");
-ui.selectable_value(&mut s.hiza, Hiza::Orta, "Ortadan");
-ui.selectable_value(&mut s.hiza, Hiza::Ust, "Yakadan");
-ui.separator();
-if ui.button("➕").clicked() {
-s.zoom = (s.zoom * 1.25).min(12.0);
-}
-if ui.button("➖").clicked() {
-s.zoom = (s.zoom / 1.25).max(0.2);
-}
-if ui.button("Sığdır").clicked() {
-s.zoom = 1.0;
-s.kaydir = egui::Vec2::ZERO;
-}
-});
-if onizleme(ui, s) {
-e.kaydet_secili = true;
-}
-});
-});
-});
-},
-);
-let Eylem { uygula, geri, ileri, ac_secili, ac_hepsi, kaydet_secili, kaydet_hepsi } = e;
-let (mut simdi_secili, mut simdi_hepsi) = (false, false);
-match s.bekleyen {
-Some((0, hepsi)) => {
-s.bekleyen = None;
-simdi_secili = !hepsi;
-simdi_hepsi = hepsi;
-}
-Some((n, hepsi)) => s.bekleyen = Some((n - 1, hepsi)),
-None if kaydet_secili || kaydet_hepsi => s.bekleyen = Some((2, kaydet_hepsi)),
-None => {}
-}
-if s.bekleyen.is_some() || simdi_secili || simdi_hepsi {
-ctx.request_repaint(); // pencere seviyesi sonraki karede geri alınır
-}
-let (kaydet_secili, kaydet_hepsi) = (simdi_secili, simdi_hepsi);
-if let Some((_, _, liste)) = &s.onbellek {
-let hazirla = |i: usize| {
-let mut d = liste[i].0.clone();
-d.header.name = format!("{} {}", d.header.name, ADLAR[i]).trim().to_string();
-d.header.write_protected = false;
-d.file_path = None; // asıl dosyanın üzerine yazılmasın
-d.dirty = true;
-d
-};
-if ac_secili {
-yeni_belgeler.push(hazirla(s.secili));
-}
-if ac_hepsi {
-yeni_belgeler.extend((0..6).map(hazirla));
-}
-if kaydet_secili {
-let i = s.secili;
-let d = &liste[i].0;
-let uz = uzanti(d);
-let ust = stoll_kalip_editoru::catalog::suspend_topmost_for_native_dialog();
-let mut pencere = rfd::FileDialog::new()
-.set_file_name(&format!("{}{}.{uz}", kok_ad(doc), ADLAR[i]))
-.add_filter("Stoll Kalıp", &[uz]);
-if let Some(k) = doc.file_path.as_deref().and_then(Path::parent) {
-pencere = pencere.set_directory(k);
-}
-if let Some(yol) = pencere.save_file() {
-s.mesaj = match yaz(d, &yol) {
-Ok(()) => format!("{} kaydedildi: {}", ADLAR[i], yol.display()),
-Err(e) => format!("{}: {e}", ADLAR[i]),
-};
-}
-}
-if kaydet_hepsi {
-let ust = stoll_kalip_editoru::catalog::suspend_topmost_for_native_dialog();
-let mut pencere = rfd::FileDialog::new().set_title("Bedenlerin kaydedileceği klasör");
-if let Some(k) = doc.file_path.as_deref().and_then(Path::parent) {
-pencere = pencere.set_directory(k);
-}
-if let Some(klasor) = pencere.pick_folder() {
-let mut sayi = 0;
-let mut hatalar = Vec::new();
-for i in (0..6).filter(|&i| s.goster[i]) {
-let d = &liste[i].0;
-let ad = format!("{}{}", kok_ad(doc), ADLAR[i]);
-match yaz(d, &bos_yol(&klasor, &ad, uzanti(d))) {
-Ok(()) => sayi += 1,
-Err(e) => hatalar.push(format!("{}: {e}", ADLAR[i])),
-}
-}
-s.mesaj = format!("{sayi} beden kaydedildi: {}", klasor.display());
-if !hatalar.is_empty() {
-s.mesaj = format!("{}\n{}", s.mesaj, hatalar.join("\n"));
-}
-}
-}
-if uygula
-&& (doc.header != liste[s.secili].0.header || doc.elements != liste[s.secili].0.elements)
-{
-let onceki = Iz::al(doc, &s.ayar);
-undo.push("Beden uygula", doc);
-*doc = liste[s.secili].0.clone();
-doc.dirty = true;
-// Uygulanan beden yeni baz olur; yüzdeler ona göre yeniden hesaplanır
-let a = &mut s.ayar;
-for dizi in [&mut a.en, &mut a.boy, &mut a.yaka_en, &mut a.yaka_boy] {
-let yeni_baz = dizi[s.secili];
-for v in dizi.iter_mut() {
-*v = ((100.0 + *v) / (100.0 + yeni_baz) - 1.0) * 100.0;
-}
-}
-s.ayar.baz = s.secili;
-s.ayar.yog = None; // yeni yoğunluk artık kalıbın kendisinde
-let sonraki = Iz::al(doc, &s.ayar);
-if s.izler.last().is_none_or(|p| !p[0].ayni(doc) && !p[1].ayni(doc)) {
-s.izler.push([onceki, sonraki]);
-}
-s.mesaj = format!("{} bedeni ana forma uygulandı.", ADLAR[s.secili]);
-}
-}
-if geri && undo.undo(doc) {
-doc.dirty = true;
-if let Some(iz) = s.izler.iter().flatten().find(|iz| iz.ayni(doc)) {
-s.ayar = iz.ayar.clone();
-}
-s.onbellek = None;
-s.mesaj = "Geri alındı.".to_string();
-ctx.request_repaint();
-} else if ileri && undo.redo(doc) {
-doc.dirty = true;
-if let Some(iz) = s.izler.iter().flatten().find(|iz| iz.ayni(doc)) {
-s.ayar = iz.ayar.clone();
-}
-s.onbellek = None;
-s.mesaj = "İleri alındı.".to_string();
-ctx.request_repaint();
-}
-// Yeni sekme açılınca pencere kapanır: yüzdeler yeni bedenin üstüne tekrar binmesin
-if !acik || ac_secili || ac_hepsi {
-ctx.data_mut(|d| d.insert_temp(acik_id, false));
-}
-yeni_belgeler
-}
+
 fn cizgi_noktalari(g: &DocumentGeometry) -> Vec<Vec<(f64, f64)>> {
-let mut cizgiler = Vec::new();
-for eg in &g.elements {
-for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
-let mut c = vec![(seg.start_mm.x, seg.start_mm.y)];
-c.extend(seg.polyline_mm.iter().map(|p| (p.x, p.y)));
-c.push((seg.end_mm.x, seg.end_mm.y));
-cizgiler.push(c);
+    let mut cizgiler = Vec::new();
+    for eg in &g.elements {
+        for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
+            let mut c = vec![(seg.start_mm.x, seg.start_mm.y)];
+            c.extend(seg.polyline_mm.iter().map(|p| (p.x, p.y)));
+            c.push((seg.end_mm.x, seg.end_mm.y));
+            cizgiler.push(c);
+        }
+    }
+    cizgiler
 }
-}
-cizgiler
-}
+
 /// (min x, min y, max x, max y)
 fn sinirlar(cizgiler: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
-let mut s = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-for &(x, y) in cizgiler.iter().flatten() {
-s = (s.0.min(x), s.1.min(y), s.2.max(x), s.3.max(y));
+    let mut s = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &(x, y) in cizgiler.iter().flatten() {
+        s = (s.0.min(x), s.1.min(y), s.2.max(x), s.3.max(y));
+    }
+    s
 }
-s
-}
+
 /// Kalıbın bütününün (en, boy) ölçüsü, mm.
 fn olculer(g: &DocumentGeometry) -> (f64, f64) {
-let (x0, y0, x1, y1) = sinirlar(&cizgi_noktalari(g));
-((x1 - x0).max(0.0), (y1 - y0).max(0.0))
+    let (x0, y0, x1, y1) = sinirlar(&cizgi_noktalari(g));
+    ((x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
+
 /// Bedenleri aynı ölçekte üst üste çizer. Tekerlek: yakınlaştır, sürükle: kaydır.
 /// Dönen değer: bir çizgiye çift tıklandı mı.
 fn onizleme(ui: &mut egui::Ui, s: &mut Durum) -> bool {
-let boyut = ui.available_size().max(vec2(260.0, 220.0));
-let (resp, painter) = ui.allocate_painter(boyut, Sense::click_and_drag());
-let alan = resp.rect;
-painter.rect_filled(alan, 4.0, Color32::WHITE);
-if resp.dragged() {
-s.kaydir += resp.drag_delta();
+    let boyut = ui.available_size().max(vec2(260.0, 220.0));
+    let (resp, painter) = ui.allocate_painter(boyut, Sense::click_and_drag());
+    let alan = resp.rect;
+    painter.rect_filled(alan, 4.0, Color32::WHITE);
+    if resp.dragged() {
+        s.kaydir += resp.drag_delta();
+    }
+    if resp.hovered() {
+        let teker = ui.input(|i| i.smooth_scroll_delta.y);
+        s.zoom = (s.zoom * (1.0 + teker * 0.002)).clamp(0.2, 12.0);
+    }
+    let Some((_, _, liste)) = &s.onbellek else {
+        return false;
+    };
+
+    // (beden, çizgiler, min x, min y, max x, max y)
+    let mut sekiller = Vec::new();
+    for i in (0..6).filter(|&i| s.goster[i]) {
+        let cizgiler = cizgi_noktalari(&liste[i].1);
+        let (x0, y0, x1, y1) = sinirlar(&cizgiler);
+        if x0 <= x1 {
+            sekiller.push((i, cizgiler, x0, y0, x1, y1));
+        }
+    }
+
+    let gen = sekiller.iter().map(|k| k.4 - k.2).fold(1.0, f64::max);
+    let yuk = sekiller.iter().map(|k| k.5 - k.3).fold(1.0, f64::max);
+    let olcek = ((f64::from(alan.width()) - 30.0) / gen)
+        .min((f64::from(alan.height()) - 30.0) / yuk) as f32
+        * s.zoom;
+    let merkez = alan.center() + s.kaydir;
+    let painter = painter.with_clip_rect(alan);
+
+    // Seçili beden en son (en üstte) ve kalın çizilir
+    sekiller.sort_by_key(|k| k.0 == s.secili);
+    let imlec = resp.hover_pos();
+    let mut yakin: Vec<usize> = Vec::new(); // imlecin altındaki bedenler
+    for (i, cizgiler, x0, y0, x1, y1) in &sekiller {
+        let cx = (x0 + x1) * 0.5;
+        let kayma_y = match s.hiza {
+            Hiza::Alt => y0 + yuk * 0.5,
+            Hiza::Orta => (y0 + y1) * 0.5,
+            Hiza::Ust => y1 - yuk * 0.5,
+        };
+        let kalinlik = if *i == s.secili { 3.8 } else { 1.6 };
+        for c in cizgiler {
+            let nokta: Vec<Pos2> = c
+                .iter()
+                .map(|&(x, y)| merkez + vec2((x - cx) as f32, -(y - kayma_y) as f32) * olcek)
+                .collect();
+            if let Some(p) = imlec {
+                if !yakin.contains(i) && nokta.windows(2).any(|w| uzaklik(p, w[0], w[1]) <= 7.0) {
+                    yakin.push(*i);
+                }
+            }
+            painter.add(egui::Shape::line(nokta, Stroke::new(kalinlik, RENKLER[*i])));
+        }
+    }
+
+    painter.text(
+        alan.left_top() + vec2(10.0, 8.0),
+        egui::Align2::LEFT_TOP,
+        format!("{}  •  çizgiye tıkla: seç, çift tıkla: kaydet", ADLAR[s.secili]),
+        egui::FontId::proportional(16.0),
+        RENKLER[s.secili],
+    );
+
+    if yakin.is_empty() {
+        return false;
+    }
+    yakin.sort_unstable();
+    if resp.double_clicked() {
+        return yakin.contains(&s.secili);
+    }
+    if resp.clicked() {
+        // Üst üste binen yerde her tıklama sıradaki bedene geçer
+        s.secili = match yakin.iter().position(|&i| i == s.secili) {
+            Some(k) => yakin[(k + 1) % yakin.len()],
+            None => yakin[0],
+        };
+    }
+    let adlar: Vec<&str> = yakin.iter().map(|&i| ADLAR[i]).collect();
+    resp.on_hover_text_at_pointer(adlar.join(" / "));
+    false
 }
-if resp.hovered() {
-let teker = ui.input(|i| i.smooth_scroll_delta.y);
-s.zoom = (s.zoom * (1.0 + teker * 0.002)).clamp(0.2, 12.0);
-}
-let Some((_, _, liste)) = &s.onbellek else {
-return false;
-};
-// (beden, çizgiler, min x, min y, max x, max y)
-let mut sekiller = Vec::new();
-for i in (0..6).filter(|&i| s.goster[i]) {
-let cizgiler = cizgi_noktalari(&liste[i].1);
-let (x0, y0, x1, y1) = sinirlar(&cizgiler);
-if x0 <= x1 {
-sekiller.push((i, cizgiler, x0, y0, x1, y1));
-}
-}
-let gen = sekiller.iter().map(|k| k.4 - k.2).fold(1.0, f64::max);
-let yuk = sekiller.iter().map(|k| k.5 - k.3).fold(1.0, f64::max);
-let olcek = ((f64::from(alan.width()) - 30.0) / gen)
-.min((f64::from(alan.height()) - 30.0) / yuk) as f32
-* s.zoom;
-let merkez = alan.center() + s.kaydir;
-let painter = painter.with_clip_rect(alan);
-// Seçili beden en son (en üstte) ve kalın çizilir
-sekiller.sort_by_key(|k| k.0 == s.secili);
-let imlec = resp.hover_pos();
-let mut yakin: Vec = Vec::new(); // imlecin altındaki bedenler
-for (i, cizgiler, x0, y0, x1, y1) in &sekiller {
-let cx = (x0 + x1) * 0.5;
-let kayma_y = match s.hiza {
-Hiza::Alt => y0 + yuk * 0.5,
-Hiza::Orta => (y0 + y1) * 0.5,
-Hiza::Ust => y1 - yuk * 0.5,
-};
-let kalinlik = if *i == s.secili { 3.8 } else { 1.6 };
-for c in cizgiler {
-let nokta: Vec = c
-.iter()
-.map(|&(x, y)| merkez + vec2((x - cx) as f32, -(y - kayma_y) as f32) * olcek)
-.collect();
-if let Some(p) = imlec {
-if !yakin.contains(i) && nokta.windows(2).any(|w| uzaklik(p, w[0], w[1]) <= 7.0) {
-yakin.push(*i);
-}
-}
-painter.add(egui::Shape::line(nokta, Stroke::new(kalinlik, RENKLER[*i])));
-}
-}
-painter.text(
-alan.left_top() + vec2(10.0, 8.0),
-egui::Align2::LEFT_TOP,
-format!("{}  •  çizgiye tıkla: seç, çift tıkla: kaydet", ADLAR[s.secili]),
-egui::FontId::proportional(16.0),
-RENKLER[s.secili],
-);
-if yakin.is_empty() {
-return false;
-}
-yakin.sort_unstable();
-if resp.double_clicked() {
-return yakin.contains(&s.secili);
-}
-if resp.clicked() {
-// Üst üste binen yerde her tıklama sıradaki bedene geçer
-s.secili = match yakin.iter().position(|&i| i == s.secili) {
-Some(k) => yakin[(k + 1) % yakin.len()],
-None => yakin[0],
-};
-}
-let adlar: Vec<&str> = yakin.iter().map(|&i| ADLAR[i]).collect();
-resp.on_hover_text_at_pointer(adlar.join(" / "));
-false
-}
+
 /// Noktanın doğru parçasına uzaklığı (piksel).
 fn uzaklik(p: Pos2, a: Pos2, b: Pos2) -> f32 {
-let ab = b - a;
-let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
-p.distance(a + ab * t)
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
 }
