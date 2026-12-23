@@ -456,7 +456,7 @@ fn numeric(
     *deger != onceki
 }
 
-/// Yan yana iki ayar paneli, işlem butonları ve sol/sağ sonuçlar.
+/// Sol sütun: yan yana iki ayar grubu, altında butonlar ve sol/sağ sonuçlar.
 fn ust_panel(
     ui: &mut egui::Ui,
     s: &mut Durum,
@@ -469,136 +469,133 @@ fn ust_panel(
     let serbest = s.ayar.baz != secili;
     const ORAN: (f64, f64) = (-60.0, 100.0);
 
-    ui.columns(2, |p| {
-        // SOL PANEL: seçili bedenin oranları
-        p[0].group(|ui| {
-            ui.set_width(ui.available_width());
-            let baslik = if serbest {
-                format!("{ad} bedeni oranları")
-            } else {
-                format!("{ad} orijinal beden (değişmez)")
-            };
-            ui.label(egui::RichText::new(baslik).strong().color(RENKLER[secili]));
-            ui.add_enabled_ui(serbest, |ui| {
-                egui::Grid::new("oranlar").num_columns(4).show(ui, |ui| {
-                    let a = &mut s.ayar;
-                    let siralar = [
-                        (("Gövde en", &mut a.en[secili]), ("Gövde boy", &mut a.boy[secili])),
-                        (("Artırma eni +", &mut a.art_en[secili]), ("Artırma boyu +", &mut a.art_boy[secili])),
-                        (("Reglan eni +", &mut a.reg_en[secili]), ("Reglan boyu +", &mut a.reg_boy[secili])),
-                        (("Yaka açıklığı", &mut a.yaka_en[secili]), ("Yaka düşüklüğü", &mut a.yaka_boy[secili])),
-                    ];
-                    for (bir, iki) in siralar {
-                        for (etiket, deger) in [bir, iki] {
+    ui.horizontal_top(|ui| {
+        // 1. GRUP: seçili bedenin oranları
+        ui.group(|ui| {
+            ui.vertical(|ui| {
+                let baslik = if serbest {
+                    format!("{ad} oranları (%)")
+                } else {
+                    format!("{ad} orijinal")
+                };
+                ui.label(egui::RichText::new(baslik).strong().color(RENKLER[secili]));
+                ui.add_enabled_ui(serbest, |ui| {
+                    egui::Grid::new("oranlar").num_columns(2).show(ui, |ui| {
+                        let a = &mut s.ayar;
+                        for (etiket, deger) in [
+                            ("Gövde en", &mut a.en[secili]),
+                            ("Gövde boy", &mut a.boy[secili]),
+                            ("Artırma eni", &mut a.art_en[secili]),
+                            ("Artırma boyu", &mut a.art_boy[secili]),
+                            ("Reglan eni", &mut a.reg_en[secili]),
+                            ("Reglan boyu", &mut a.reg_boy[secili]),
+                            ("Yaka açıklığı", &mut a.yaka_en[secili]),
+                            ("Yaka düşük.", &mut a.yaka_boy[secili]),
+                        ] {
                             ui.label(etiket);
-                            numeric(ui, deger, 0.5, ORAN, " %");
+                            numeric(ui, deger, 0.5, ORAN, "");
+                            ui.end_row();
                         }
-                        ui.end_row();
-                    }
+                    });
                 });
             });
         });
 
-        // SAĞ PANEL: kalıp ayarları
-        p[1].group(|ui| {
-            ui.set_width(ui.available_width());
-            ui.strong("Kalıp ayarları");
-            egui::Grid::new("kalip_ayar").num_columns(4).show(ui, |ui| {
-                let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
-                ui.label("1 cm en");
-                let a = numeric(ui, &mut x, 0.1, (0.1, 50.0), " ilmek");
-                ui.label("1 cm boy");
-                let b = numeric(ui, &mut y, 0.1, (0.1, 50.0), " may");
-                if a || b {
-                    s.ayar.yog = Some((x, y));
-                }
-                ui.end_row();
-
-                ui.label("Arası en");
-                numeric(ui, &mut s.adim_en, 0.5, (0.0, 30.0), " %");
-                ui.label("Arası boy");
-                numeric(ui, &mut s.adim_boy, 0.5, (0.0, 30.0), " %");
-                ui.end_row();
-
-                ui.label("Arası yaka en");
-                numeric(ui, &mut s.adim_yaka_en, 0.5, (0.0, 30.0), " %");
-                ui.label("Arası yaka boy");
-                numeric(ui, &mut s.adim_yaka_boy, 0.5, (0.0, 30.0), " %");
-                ui.end_row();
-            });
-            ui.horizontal_wrapped(|ui| {
+        // 2. GRUP: yoğunluk ve beden arası artışlar
+        ui.group(|ui| {
+            ui.vertical(|ui| {
+                ui.strong("Kalıp ayarları");
+                egui::Grid::new("kalip_ayar").num_columns(2).show(ui, |ui| {
+                    let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
+                    ui.label("1 cm ilmek");
+                    let a = numeric(ui, &mut x, 0.1, (0.1, 50.0), "");
+                    ui.end_row();
+                    ui.label("1 cm may");
+                    let b = numeric(ui, &mut y, 0.1, (0.1, 50.0), "");
+                    ui.end_row();
+                    if a || b {
+                        s.ayar.yog = Some((x, y));
+                    }
+                    for (etiket, deger) in [
+                        ("Arası en %", &mut s.adim_en),
+                        ("Arası boy %", &mut s.adim_boy),
+                        ("Arası yaka en", &mut s.adim_yaka_en),
+                        ("Arası yaka boy", &mut s.adim_yaka_boy),
+                    ] {
+                        ui.label(etiket);
+                        numeric(ui, deger, 0.5, (0.0, 30.0), "");
+                        ui.end_row();
+                    }
+                });
                 if ui.button("Arayı hepsine uygula").clicked() {
                     s.adimdan_doldur();
                 }
                 if ui.button("Yoğunluğu sıfırla").clicked() {
                     s.ayar.yog = None;
                 }
-                ui.checkbox(&mut s.ayar.boy_sabit, "Toplam boy sabit");
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Orijinal:");
-                for i in 0..6 {
-                    if ui.radio(s.ayar.baz == i, ADLAR[i]).clicked() && s.ayar.baz != i {
-                        s.ayar.baz = i;
-                        s.adimdan_doldur();
-                    }
-                }
             });
         });
     });
 
     ui.horizontal_wrapped(|ui| {
-        for i in 0..s.ayar.haric.len() {
-            ui.strong(format!("Eleman {}:", i + 1));
+        ui.strong("Orijinal:");
+        for i in 0..6 {
+            if ui.radio(s.ayar.baz == i, ADLAR[i]).clicked() && s.ayar.baz != i {
+                s.ayar.baz = i;
+                s.adimdan_doldur();
+            }
+        }
+    });
+    ui.checkbox(&mut s.ayar.boy_sabit, "Toplam boy sabit");
+    for i in 0..s.ayar.haric.len() {
+        ui.horizontal(|ui| {
+            ui.label(format!("Eleman {}:", i + 1));
             let mut dahil = !s.ayar.haric[i];
             ui.checkbox(&mut dahil, "ölçekle");
             s.ayar.haric[i] = !dahil;
             ui.checkbox(&mut s.ayar.yaka[i], "yaka");
-            ui.add_space(8.0);
-        }
-    });
+        });
+    }
 
-    ui.horizontal_wrapped(|ui| {
-        if ui.button(format!("✔ {ad} ana forma uygula")).clicked() {
-            e.uygula = true;
-        }
-        if ui.add_enabled(geri_var, egui::Button::new("↶ Geri Al")).clicked() {
-            e.geri = true;
-        }
-        if ui.add_enabled(ileri_var, egui::Button::new("↷ İleri Al")).clicked() {
-            e.ileri = true;
-        }
-        ui.separator();
-        if ui.button(format!("💾 {ad} kaydet")).clicked() {
-            e.kaydet_secili = true;
-        }
-        if ui.button("💾 Gösterilenleri kaydet").clicked() {
-            e.kaydet_hepsi = true;
-        }
-        if ui.button(format!("{ad} yeni sekme")).clicked() {
-            e.ac_secili = true;
-        }
-        if ui.button("Tümü yeni sekme").clicked() {
-            e.ac_hepsi = true;
-        }
-        ui.label(&s.mesaj);
+    ui.separator();
+    // İşlem butonları: iki sütun, eşit genişlikte
+    let buton = |ui: &mut egui::Ui, acik: bool, metin: String| {
+        ui.add_enabled(acik, egui::Button::new(metin).min_size(vec2(196.0, 28.0)))
+            .clicked()
+    };
+    egui::Grid::new("islemler").num_columns(2).show(ui, |ui| {
+        e.uygula |= buton(ui, true, format!("✔ {ad} forma uygula"));
+        e.kaydet_secili |= buton(ui, true, format!("💾 {ad} kaydet"));
+        ui.end_row();
+        e.geri |= buton(ui, geri_var, "↶ Geri Al".to_string());
+        e.ileri |= buton(ui, ileri_var, "↷ İleri Al".to_string());
+        ui.end_row();
+        e.ac_secili |= buton(ui, true, format!("{ad} yeni sekme"));
+        e.ac_hepsi |= buton(ui, true, "Tümü yeni sekme".to_string());
+        ui.end_row();
+        e.kaydet_hepsi |= buton(ui, true, "💾 Gösterilenleri kaydet".to_string());
+        ui.end_row();
     });
+    if !s.mesaj.is_empty() {
+        ui.label(&s.mesaj);
+    }
 
     // Sonuç: orijinal → seçili beden, sol ve sağ çizgilerden
     if let Some((_, _, l)) = &s.onbellek {
         let eski = kenar_olculeri(doc);
         let yeni = kenar_olculeri(&l[secili].0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(ad).strong().size(17.0).color(RENKLER[secili]));
+        ui.separator();
+        egui::Grid::new("sonuclar").striped(true).show(ui, |ui| {
+            ui.strong("cm");
+            ui.strong("Orijinal");
+            ui.label(egui::RichText::new(ad).strong().color(RENKLER[secili]));
+            ui.end_row();
             for (k, etiket) in ["Sol en", "Sağ en", "Sol boy", "Sağ boy"].into_iter().enumerate() {
-                ui.label(format!("{etiket} {:.1} → {:.1} cm", eski[k] / 10.0, yeni[k] / 10.0));
-                ui.separator();
+                ui.label(etiket);
+                ui.label(format!("{:.1}", eski[k] / 10.0));
+                ui.strong(format!("{:.1}", yeni[k] / 10.0));
+                ui.end_row();
             }
-            ui.strong(format!(
-                "Toplam en {:.1} → {:.1} cm",
-                (eski[0] + eski[1]) / 10.0,
-                (yeni[0] + yeni[1]) / 10.0
-            ));
         });
     }
 }
@@ -690,7 +687,15 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                 buyuk_yazi(ui);
                 beden_secici(ui, s);
                 ui.separator();
-                ust_panel(ui, s, doc, &mut e, (geri_var, ileri_var));
+                let yukseklik = ui.available_height();
+                ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(460.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("beden_sol")
+                        .max_height(yukseklik)
+                        .show(ui, |ui| ust_panel(ui, s, doc, &mut e, (geri_var, ileri_var)));
+                });
                 ui.separator();
                 ui.vertical(|ui| {
                         ui.horizontal_wrapped(|ui| {
@@ -734,6 +739,7 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                         if onizleme(ui, s) {
                             e.kaydet_secili = true;
                         }
+                });
                 });
             });
         },
@@ -1170,21 +1176,31 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum) -> bool {
                 }
                 let p = ekrana(b.start_mm.x, b.start_mm.y, ys);
                 let q = ekrana(b.end_mm.x, b.end_mm.y, ys);
-                // Değişen kenarın uçları kırmızı nokta ile işaretlenir
-                painter.circle_filled(p, 3.5, kirmizi);
-                painter.circle_filled(q, 3.5, kirmizi);
                 let yazi = painter.layout_no_wrap(
-                    satir.join("\n"),
-                    egui::FontId::proportional(13.0),
+                    satir.join("  "),
+                    egui::FontId::proportional(14.0),
                     kirmizi,
                 );
+                // Yazı çizginin dışına konur: sol kenar sola, sağ kenar sağa
                 let orta = p + (q - p) * 0.5;
-                let kutu = egui::Rect::from_center_size(orta, yazi.size() + vec2(6.0, 2.0));
-                if dolu.iter().any(|k| k.intersects(kutu)) {
-                    continue; // yakınlaştırınca görünür
+                let olcu = yazi.size() + vec2(6.0, 2.0);
+                let x = if orta.x < merkez.x {
+                    (orta.x - 24.0 - olcu.x).max(alan.left() + 2.0)
+                } else {
+                    (orta.x + 24.0).min(alan.right() - olcu.x - 2.0)
+                };
+                let mut kutu = egui::Rect::from_min_size(egui::pos2(x, orta.y - olcu.y * 0.5), olcu);
+                // Başka yazıyla çakışırsa aşağı kaydır
+                for _ in 0..30 {
+                    if !dolu.iter().any(|d| d.intersects(kutu)) {
+                        break;
+                    }
+                    kutu = kutu.translate(vec2(0.0, olcu.y + 2.0));
                 }
                 dolu.push(kutu);
-                painter.rect_filled(kutu, 3.0, Color32::from_rgba_unmultiplied(255, 245, 200, 235));
+                let uc = if orta.x < merkez.x { kutu.right_center() } else { kutu.left_center() };
+                painter.line_segment([orta, uc], Stroke::new(0.8, Color32::from_gray(150)));
+                painter.rect_filled(kutu, 3.0, Color32::WHITE);
                 painter.galley(kutu.min + vec2(3.0, 1.0), yazi, kirmizi);
             }
         }
