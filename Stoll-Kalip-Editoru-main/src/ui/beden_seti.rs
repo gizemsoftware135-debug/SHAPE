@@ -53,7 +53,7 @@ struct ElemanAyar {
 #[derive(Clone, PartialEq)]
 struct Ayar {
     baz: usize,
-    /// İsteğe bağlı baz (S) kilidi: true ise S bazdan ayrılmadan önce kilit uyarısı/kontrolü uygulanır.
+    /// İsteğe bağlı baz (S) kilidi: false iken S üzerinde de ayar yapılabilir.
     baz_sabit: bool,
     elemanlar: Vec<ElemanAyar>,
     /// Yeni ilmek yoğunluğu (1 cm en'de ilmek, 1 cm boy'da may). None: kalıbın kendi yoğunluğu.
@@ -105,6 +105,8 @@ struct Durum {
     cm: bool,
     /// Çizimde orijinale göre değişen kenarlar ve ölçüleri gösterilsin
     isaretle: bool,
+    /// Baz veya ayar değiştiğinde seçilen kalıp grid'ini otomatik yenile
+    grid_oto_guncelle: bool,
     /// Sırada bekleyen kayıt: (kalan kare, hepsi mi)
     bekleyen: Option<(u8, bool)>,
     onbellek: Option<(FormDocument, Ayar, Vec<(FormDocument, Arc<DocumentGeometry>)>)>,
@@ -134,6 +136,7 @@ impl Default for Durum {
             orgu_isareti: true,
             cm: false,
             isaretle: true,
+            grid_oto_guncelle: true,
             izler: Vec::new(),
             bekleyen: None,
             onbellek: None,
@@ -182,6 +185,14 @@ impl Durum {
                 el.reg_boy[i] = 0.0;
                 el.reg_en[i] = 0.0;
             }
+        }
+    }
+
+    fn baz_guncelle(&mut self, yeni_baz: usize) {
+        self.ayar.baz = yeni_baz;
+        self.adimdan_doldur();
+        if self.grid_oto_guncelle {
+            self.onbellek = None;
         }
     }
 }
@@ -658,7 +669,7 @@ fn ust_panel(
 ) {
     let secili = s.secili;
     let ad = ADLAR[secili];
-    let serbest = s.ayar.baz != secili;
+    let serbest = s.ayar.baz != secili || (secili == 1 && !s.ayar.baz_sabit);
     const ORAN: (f64, f64) = (-60.0, 100.0);
     ui.group(|ui| {
         ui.set_width(ui.available_width());
@@ -784,8 +795,7 @@ fn ust_panel(
                 if kilitli_s {
                     s.mesaj = "S baz bedeni kilitli. Değiştirmek için 'S kilidi'ni açın.".to_string();
                 } else {
-                    s.ayar.baz = i;
-                    s.adimdan_doldur();
+                    s.baz_guncelle(i);
                     s.mesaj = format!("Baz beden {} olarak güncellendi.", ADLAR[i]);
                 }
             }
@@ -802,10 +812,25 @@ fn ust_panel(
         {
             s.ayar.baz_sabit = !s.ayar.baz_sabit;
             if s.ayar.baz_sabit && s.ayar.baz != 1 {
-                s.ayar.baz = 1;
-                s.adimdan_doldur();
+                s.baz_guncelle(1);
             }
+            s.mesaj = if s.ayar.baz_sabit {
+                "S baz kilidi açıldı; S ayarları kilitlendi.".to_string()
+            } else {
+                "S baz serbest bırakıldı; S ayarları aktif.".to_string()
+            };
         }
+        let baz_yap_acik = s.ayar.baz != secili && !(secili == 1 && s.ayar.baz_sabit);
+        if ui
+            .add_enabled(baz_yap_acik, egui::Button::new(format!("↻ {ad} baz yap")))
+            .on_hover_text("Seçili bedeni baz yapar, oranları doldurur ve grid'i günceller")
+            .clicked()
+        {
+            s.baz_guncelle(secili);
+            s.mesaj = format!("{ad} baz beden yapıldı ve grid güncellendi.");
+        }
+        ui.checkbox(&mut s.grid_oto_guncelle, "Grid oto")
+            .on_hover_text("Baz veya ayar değiştiğinde seçilen kalıp grid'ini otomatik güncelle");
     });
     ui.separator();
     egui::Grid::new("islemler")
