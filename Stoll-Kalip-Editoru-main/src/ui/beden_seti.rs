@@ -1024,7 +1024,7 @@ fn numeric(
         if ui.add_sized(vec2(22.0, 22.0), egui::Button::new("−")).clicked() {
             *deger = (*deger - adim).max(en_az);
         }
-        ui.add_sized(
+        let resp = ui.add_sized(
             vec2(68.0, 22.0),
             egui::DragValue::new(deger)
                 .speed(adim * 0.2)
@@ -1032,11 +1032,47 @@ fn numeric(
                 .max_decimals(2)
                 .suffix(ek),
         );
+        if resp.hovered() {
+            let teker = ui.input(|i| i.smooth_scroll_delta.y);
+            if teker.abs() > 0.0 {
+                let yon = if teker > 0.0 { 1.0 } else { -1.0 };
+                *deger = (*deger + yon * adim).clamp(en_az, en_cok);
+            }
+        }
         if ui.add_sized(vec2(22.0, 22.0), egui::Button::new("+")).clicked() {
             *deger = (*deger + adim).min(en_cok);
         }
     });
     *deger != onceki
+}
+
+/// Satır tablosundaki sayısal hücreler: sürükleme, tıklama ve üzerine gelince tekerlek ile artıp eksilir.
+fn satir_hucre_numeric(
+    ui: &mut egui::Ui,
+    aktif: bool,
+    deger: &mut f64,
+    adim: f64,
+    (en_az, en_cok): (f64, f64),
+    ondalik: usize,
+) -> bool {
+    let onceki = *deger;
+    ui.add_enabled_ui(aktif, |ui| {
+        let resp = ui.add(
+            egui::DragValue::new(deger)
+                .speed(adim * 0.25)
+                .range(en_az..=en_cok)
+                .max_decimals(ondalik),
+        );
+        if aktif && resp.hovered() {
+            let teker = ui.input(|i| i.smooth_scroll_delta.y);
+            if teker.abs() > 0.5 {
+                let yon = if teker > 0.0 { 1.0 } else { -1.0 };
+                *deger = (*deger + yon * adim).clamp(en_az, en_cok);
+                ui.ctx().request_repaint();
+            }
+        }
+    });
+    (*deger - onceki).abs() > 1e-6
 }
 
 /// Seçili elemanın seçili bedendeki bütün sol/sağ satırlarını ve tüm sütunlarını ayrı ayrı ayarlar.
@@ -1171,7 +1207,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                 for b in 0..6 {
                                     let b_acik = baz != b || (b == 1 && !baz_sabit);
                                     let b_line = &liste[b].0.elements[ei].lines(side)[li];
-                                    let (val, izin, ondalik) = match secili_sutun {
+                                    let (val, izin, ondalik, adim, aralik) = match secili_sutun {
                                         TumBedenSutun::En => (
                                             if cm {
                                                 (b_line.width_mm / 10.0) * k_isaret
@@ -1182,6 +1218,8 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                             },
                                             !has_curve && !kapanis,
                                             if cm || mm { 2 } else { 0 },
+                                            if cm { 0.5 } else { 1.0 },
+                                            (-2000.0, 2000.0),
                                         ),
                                         TumBedenSutun::Boy => (
                                             if cm {
@@ -1193,42 +1231,61 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                             },
                                             !has_curve && !taban && !kapanis,
                                             if cm || mm { 2 } else { 0 },
+                                            if cm { 0.5 } else { 1.0 },
+                                            (0.0, 5000.0),
                                         ),
                                         TumBedenSutun::KademeY => (
                                             f64::from(b_line.step_y),
                                             !has_curve && !taban && !kapanis,
                                             0,
+                                            1.0,
+                                            (0.0, 999.0),
                                         ),
                                         TumBedenSutun::KademeX => (
                                             f64::from(b_line.step_x * x_isaret),
                                             !has_curve && !taban && !kapanis,
                                             0,
+                                            1.0,
+                                            (-999.0, 999.0),
                                         ),
                                         TumBedenSutun::Faktor => (
                                             f64::from(b_line.step_factor),
                                             !has_curve && !taban && !kapanis,
                                             0,
+                                            1.0,
+                                            (1.0, 999.0),
                                         ),
                                         TumBedenSutun::EnDar => (
                                             f64::from(satir_en_dar_degeri(b_line)),
                                             !taban && !kapanis,
                                             0,
+                                            1.0,
+                                            (0.0, 99.0),
                                         ),
                                         TumBedenSutun::EnBitis => (
                                             f64::from(satir_en_bitis_degeri(b_line)),
                                             !taban,
                                             0,
+                                            1.0,
+                                            (0.0, 99.0),
                                         ),
-                                        TumBedenSutun::Grup => (f64::from(b_line.group), true, 0),
+                                        TumBedenSutun::Grup => (
+                                            f64::from(b_line.group),
+                                            true,
+                                            0,
+                                            1.0,
+                                            (0.0, 99.0),
+                                        ),
                                     };
                                     let mut yeni = val;
-                                    ui.add_enabled(
+                                    if satir_hucre_numeric(
+                                        ui,
                                         b_acik && izin,
-                                        egui::DragValue::new(&mut yeni)
-                                            .speed(if cm { 0.1 } else { 0.2 })
-                                            .max_decimals(ondalik),
-                                    );
-                                    if (yeni - val).abs() > 1e-6 {
+                                        &mut yeni,
+                                        adim,
+                                        aralik,
+                                        ondalik,
+                                    ) {
                                         match secili_sutun {
                                             TumBedenSutun::En => {
                                                 if cm {
@@ -1370,13 +1427,14 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                 }
                                 // 1. Boy
                                 let mut yeni_boy = boy_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik && !has_curve && !taban && !kapanis,
-                                    egui::DragValue::new(&mut yeni_boy)
-                                        .speed(if cm { 0.1 } else { 0.2 })
-                                        .max_decimals(if cm || mm { 2 } else { 0 }),
-                                );
-                                if (yeni_boy - boy_goster).abs() > 1e-6 {
+                                    &mut yeni_boy,
+                                    if cm { 0.5 } else { 1.0 },
+                                    (0.0, 5000.0),
+                                    if cm || mm { 2 } else { 0 },
+                                ) {
                                     if cm {
                                         let yeni_mm = (yeni_boy * 10.0).max(0.0);
                                         if mm {
@@ -1391,13 +1449,14 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                 }
                                 // 2. En
                                 let mut yeni_en = en_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik && !has_curve && !kapanis,
-                                    egui::DragValue::new(&mut yeni_en)
-                                        .speed(if cm { 0.1 } else { 0.2 })
-                                        .max_decimals(if cm || mm { 2 } else { 0 }),
-                                );
-                                if (yeni_en - en_goster).abs() > 1e-6 {
+                                    &mut yeni_en,
+                                    if cm { 0.5 } else { 1.0 },
+                                    (-2000.0, 2000.0),
+                                    if cm || mm { 2 } else { 0 },
+                                ) {
                                     if cm {
                                         let yeni_mm = yeni_en * 10.0 * k_isaret;
                                         if mm {
@@ -1413,76 +1472,79 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                 // 3. Kademe Y
                                 let ky_goster = f64::from(line.step_y);
                                 let mut yeni_ky = ky_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik && !has_curve && !taban && !kapanis,
-                                    egui::DragValue::new(&mut yeni_ky)
-                                        .speed(0.2)
-                                        .max_decimals(0),
-                                );
-                                if (yeni_ky - ky_goster).abs() > 1e-6 {
+                                    &mut yeni_ky,
+                                    1.0,
+                                    (0.0, 999.0),
+                                    0,
+                                ) {
                                     a.kademe_y[beden] += yeni_ky - ky_goster;
                                 }
                                 // 4. Kademe X
                                 let kx_goster = f64::from(line.step_x * x_isaret);
                                 let mut yeni_kx = kx_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik && !has_curve && !taban && !kapanis,
-                                    egui::DragValue::new(&mut yeni_kx)
-                                        .speed(0.2)
-                                        .max_decimals(0),
-                                );
-                                if (yeni_kx - kx_goster).abs() > 1e-6 {
+                                    &mut yeni_kx,
+                                    1.0,
+                                    (-999.0, 999.0),
+                                    0,
+                                ) {
                                     a.kademe_x[beden] += (yeni_kx - kx_goster) * k_isaret;
                                 }
                                 // 5. Faktör
                                 let f_goster = f64::from(line.step_factor);
                                 let mut yeni_f = f_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik && !has_curve && !taban && !kapanis,
-                                    egui::DragValue::new(&mut yeni_f)
-                                        .speed(0.2)
-                                        .max_decimals(0),
-                                );
-                                if (yeni_f - f_goster).abs() > 1e-6 {
+                                    &mut yeni_f,
+                                    1.0,
+                                    (1.0, 999.0),
+                                    0,
+                                ) {
                                     a.faktor[beden] += yeni_f - f_goster;
                                 }
                                 // 6. En ---
                                 let dar_goster = f64::from(satir_en_dar_degeri(line));
                                 let mut yeni_dar = dar_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik && !taban && !kapanis,
-                                    egui::DragValue::new(&mut yeni_dar)
-                                        .speed(0.2)
-                                        .range(0.0..=99.0)
-                                        .max_decimals(0),
-                                );
-                                if (yeni_dar - dar_goster).abs() > 1e-6 {
+                                    &mut yeni_dar,
+                                    1.0,
+                                    (0.0, 99.0),
+                                    0,
+                                ) {
                                     a.en_dar[beden] += yeni_dar - dar_goster;
                                 }
                                 // 7. En \\
                                 let bitis_goster = f64::from(satir_en_bitis_degeri(line));
                                 let mut yeni_bitis = bitis_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik && !taban,
-                                    egui::DragValue::new(&mut yeni_bitis)
-                                        .speed(0.2)
-                                        .range(0.0..=99.0)
-                                        .max_decimals(0),
-                                );
-                                if (yeni_bitis - bitis_goster).abs() > 1e-6 {
+                                    &mut yeni_bitis,
+                                    1.0,
+                                    (0.0, 99.0),
+                                    0,
+                                ) {
                                     a.en_bitis[beden] += yeni_bitis - bitis_goster;
                                 }
                                 // 8. Grup
                                 let g_goster = f64::from(line.group);
                                 let mut yeni_g = g_goster;
-                                ui.add_enabled(
+                                if satir_hucre_numeric(
+                                    ui,
                                     acik,
-                                    egui::DragValue::new(&mut yeni_g)
-                                        .speed(0.2)
-                                        .range(0.0..=99.0)
-                                        .max_decimals(0),
-                                );
-                                if (yeni_g - g_goster).abs() > 1e-6 {
+                                    &mut yeni_g,
+                                    1.0,
+                                    (0.0, 99.0),
+                                    0,
+                                ) {
                                     a.grup[beden] += yeni_g - g_goster;
                                 }
                                 // 9. Kademeli dağıt
