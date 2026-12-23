@@ -1,3 +1,4 @@
+pub mod beden_seti;
 pub mod cad_canvas;
 pub mod compare_view;
 pub mod curve_editor_dialog;
