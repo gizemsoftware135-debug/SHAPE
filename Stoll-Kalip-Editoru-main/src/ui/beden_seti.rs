@@ -57,6 +57,8 @@ struct Durum {
     zoom: f32,
     kaydir: egui::Vec2,
     mesaj: String,
+    /// Sırada bekleyen kayıt: (kalan kare, hepsi mi)
+    bekleyen: Option<(u8, bool)>,
     onbellek: Option<(FormDocument, Ayar, Vec<(FormDocument, Arc<DocumentGeometry>)>)>,
 }
 
@@ -83,6 +85,7 @@ impl Default for Durum {
             zoom: 1.0,
             kaydir: egui::Vec2::ZERO,
             mesaj: String::new(),
+            bekleyen: None,
             onbellek: None,
         };
         d.adimdan_doldur();
@@ -521,7 +524,13 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
     let pencere = egui::ViewportBuilder::default()
         .with_title("Beden Seti")
         .with_inner_size([1150.0, 680.0])
-        .with_min_inner_size([640.0, 360.0]);
+        .with_min_inner_size([640.0, 360.0])
+        // Dosya penceresi arkada kalmasın diye kayıt sırasında geçici olarak normale döner
+        .with_window_level(if s.bekleyen.is_some() {
+            egui::WindowLevel::Normal
+        } else {
+            egui::WindowLevel::AlwaysOnTop
+        });
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("beden_seti_ayri_pencere"),
         pencere,
@@ -579,6 +588,21 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
         },
     );
     let Eylem { uygula, ac_secili, ac_hepsi, kaydet_secili, kaydet_hepsi } = e;
+    let (mut simdi_secili, mut simdi_hepsi) = (false, false);
+    match s.bekleyen {
+        Some((0, hepsi)) => {
+            s.bekleyen = None;
+            simdi_secili = !hepsi;
+            simdi_hepsi = hepsi;
+        }
+        Some((n, hepsi)) => s.bekleyen = Some((n - 1, hepsi)),
+        None if kaydet_secili || kaydet_hepsi => s.bekleyen = Some((2, kaydet_hepsi)),
+        None => {}
+    }
+    if s.bekleyen.is_some() || simdi_secili || simdi_hepsi {
+        ctx.request_repaint(); // pencere seviyesi sonraki karede geri alınır
+    }
+    let (kaydet_secili, kaydet_hepsi) = (simdi_secili, simdi_hepsi);
 
     if let Some((_, _, liste)) = &s.onbellek {
         let hazirla = |i: usize| {
