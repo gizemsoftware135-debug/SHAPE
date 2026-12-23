@@ -274,19 +274,19 @@ struct Eylem {
 fn buyuk_yazi(ui: &mut egui::Ui) {
     let stil = ui.style_mut();
     for (tur, boyut) in [
-        (egui::TextStyle::Small, 13.0),
-        (egui::TextStyle::Body, 16.0),
-        (egui::TextStyle::Button, 16.0),
-        (egui::TextStyle::Monospace, 15.0),
-        (egui::TextStyle::Heading, 20.0),
+        (egui::TextStyle::Small, 12.0),
+        (egui::TextStyle::Body, 14.0),
+        (egui::TextStyle::Button, 14.0),
+        (egui::TextStyle::Monospace, 13.0),
+        (egui::TextStyle::Heading, 16.0),
     ] {
         stil.text_styles.insert(tur, egui::FontId::proportional(boyut));
     }
-    stil.spacing.interact_size.y = 28.0;
-    stil.spacing.button_padding = vec2(10.0, 5.0);
-    stil.spacing.item_spacing = vec2(9.0, 7.0);
-    stil.spacing.slider_width = 170.0;
-    stil.spacing.icon_width = 20.0;
+    stil.spacing.interact_size.y = 20.0;
+    stil.spacing.button_padding = vec2(7.0, 2.0);
+    stil.spacing.item_spacing = vec2(6.0, 2.0);
+    stil.spacing.slider_width = 140.0;
+    stil.spacing.icon_width = 16.0;
 }
 
 /// Üstteki büyük renkli beden butonları.
@@ -300,13 +300,13 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
                 ADLAR[i].to_string()
             };
             let yazi = egui::RichText::new(ad)
-                .size(20.0)
+                .size(16.0)
                 .strong()
                 .color(if secili { Color32::WHITE } else { RENKLER[i] });
             let buton = egui::Button::new(yazi)
                 .fill(if secili { RENKLER[i] } else { Color32::WHITE })
                 .stroke(Stroke::new(2.0, RENKLER[i]))
-                .min_size(vec2(96.0, 42.0));
+                .min_size(vec2(72.0, 28.0));
             if ui.add(buton).clicked() {
                 s.secili = i;
                 s.goster[i] = true;
@@ -316,13 +316,13 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
 }
 
 fn baslik(ui: &mut egui::Ui, metin: &str) {
-    ui.add_space(6.0);
-    ui.label(egui::RichText::new(metin).size(18.0).strong());
+    ui.add_space(2.0);
+    ui.label(egui::RichText::new(metin).size(15.0).strong());
 }
 
 fn genis_buton(ui: &mut egui::Ui, metin: &str, renk: Color32) -> bool {
     let yazi = egui::RichText::new(metin).color(Color32::WHITE).strong();
-    ui.add_sized(vec2(380.0, 38.0), egui::Button::new(yazi).fill(renk))
+    ui.add_sized(vec2(340.0, 26.0), egui::Button::new(yazi).fill(renk))
         .clicked()
 }
 
@@ -346,11 +346,10 @@ fn sol_panel(ui: &mut egui::Ui, s: &mut Durum, doc: &FormDocument, e: &mut Eylem
 
     ui.group(|ui| {
         if let Some(&(en, boy, ilmek, may)) = sonuc.get(secili) {
-            ui.label(egui::RichText::new(format!("{ad} bedeni")).size(22.0).strong().color(RENKLER[secili]));
-            ui.label(egui::RichText::new(format!("En {en:.1} cm   •   Boy {boy:.1} cm")).size(18.0));
-            ui.label(egui::RichText::new(format!("{ilmek} ilmek   •   {may} may")).size(18.0));
+            ui.label(egui::RichText::new(format!("{ad} bedeni")).size(17.0).strong().color(RENKLER[secili]));
+            ui.label(format!("En {en:.1} cm  •  Boy {boy:.1} cm"));
+            ui.label(format!("{ilmek} ilmek  •  {may} may"));
         }
-        ui.add_space(4.0);
         let serbest = s.ayar.baz != secili;
         if !serbest {
             ui.label("Bu baz beden: orijinal kalıp.");
@@ -414,7 +413,7 @@ fn sol_panel(ui: &mut egui::Ui, s: &mut Durum, doc: &FormDocument, e: &mut Eylem
     }
 
     baslik(ui, "Tüm bedenler");
-    egui::Grid::new("beden_tablo").striped(true).spacing(vec2(20.0, 8.0)).show(ui, |ui| {
+    egui::Grid::new("beden_tablo").striped(true).spacing(vec2(18.0, 2.0)).show(ui, |ui| {
         for b in ["Beden", "En cm", "Boy cm", "İlmek", "May"] {
             ui.strong(b);
         }
@@ -433,7 +432,6 @@ fn sol_panel(ui: &mut egui::Ui, s: &mut Durum, doc: &FormDocument, e: &mut Eylem
         }
     });
 
-    ui.add_space(6.0);
     ui.collapsing("Beden arası artış (hepsine uygula)", |ui| {
         egui::Grid::new("adimlar").num_columns(2).show(ui, |ui| {
             for (etiket, deger) in [
@@ -521,21 +519,23 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
 
     let ekran = ctx.screen_rect().size();
     egui::Window::new("Beden Seti")
-        .id(egui::Id::new("beden_seti_penceresi_v2"))
+        .id(egui::Id::new("beden_seti_penceresi_v3"))
         .open(&mut acik)
         .default_pos(egui::pos2(10.0, 30.0))
-        .default_size(vec2((ekran.x - 40.0).min(1200.0), (ekran.y - 90.0).min(760.0)))
-        .min_size(vec2(760.0, 460.0))
+        .default_size(vec2((ekran.x - 40.0).min(1200.0), (ekran.y - 90.0).min(700.0)))
+        .min_size(vec2(640.0, 320.0))
+        .max_size(vec2(ekran.x - 16.0, ekran.y - 50.0))
         .collapsible(true)
         .resizable(true)
         .show(ctx, |ui| {
             buyuk_yazi(ui);
             beden_secici(ui, s);
             ui.separator();
-            let yukseklik = ui.available_height().max(380.0);
+            // Küçük ekranda taşmasın: sol sütun kendi içinde kayar
+            let yukseklik = ui.available_height().min(ekran.y - 190.0).max(240.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(400.0);
+                    ui.set_width(360.0);
                     egui::ScrollArea::vertical()
                         .id_salt("beden_sol")
                         .max_height(yukseklik)
@@ -685,7 +685,7 @@ fn olculer(g: &DocumentGeometry) -> (f64, f64) {
 /// Bedenleri aynı ölçekte üst üste çizer. Tekerlek: yakınlaştır, sürükle: kaydır.
 /// Dönen değer: bir çizgiye çift tıklandı mı.
 fn onizleme(ui: &mut egui::Ui, s: &mut Durum) -> bool {
-    let boyut = ui.available_size().max(vec2(300.0, 340.0));
+    let boyut = ui.available_size().max(vec2(260.0, 220.0));
     let (resp, painter) = ui.allocate_painter(boyut, Sense::click_and_drag());
     let alan = resp.rect;
     painter.rect_filled(alan, 4.0, Color32::WHITE);
