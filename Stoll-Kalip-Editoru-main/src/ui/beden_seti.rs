@@ -36,6 +36,8 @@ struct Ayar {
     en: [f64; 6],
     boy: [f64; 6],
     haric: Vec<bool>,
+    /// Yeni ilmek yoğunluğu (1 cm en'de ilmek, 1 cm boy'da may). None: kalıbın kendi yoğunluğu.
+    yog: Option<(f64, f64)>,
 }
 
 struct Durum {
@@ -54,7 +56,7 @@ struct Durum {
 impl Default for Durum {
     fn default() -> Self {
         let mut d = Self {
-            ayar: Ayar { baz: 2, en: [0.0; 6], boy: [0.0; 6], haric: Vec::new() },
+            ayar: Ayar { baz: 2, en: [0.0; 6], boy: [0.0; 6], haric: Vec::new(), yog: None },
             adim_en: 5.0,
             adim_boy: 3.0,
             goster: [true; 6],
@@ -106,28 +108,47 @@ impl Yuvarla {
     }
 }
 
-fn olcekle(asil: &FormDocument, en_yuzde: f64, boy_yuzde: f64, haric: &[bool]) -> FormDocument {
+/// Kalıbın yoğunluğu, 1 cm'deki (ilmek, may) olarak.
+fn kalip_yogunlugu(d: &FormDocument) -> (f64, f64) {
+    let baz = d.header.density_base_mm.max(1.0);
+    (d.header.density_x * 10.0 / baz, d.header.density_y * 10.0 / baz)
+}
+
+fn olcekle(asil: &FormDocument, en_yuzde: f64, boy_yuzde: f64, ayar: &Ayar) -> FormDocument {
     let mut doc = asil.clone();
     let fx = 1.0 + en_yuzde / 100.0;
     let fy = 1.0 + boy_yuzde / 100.0;
-    if (fx - 1.0).abs() < 1e-9 && (fy - 1.0).abs() < 1e-9 {
+    // Yeni yoğunlukta aynı cm'yi vermek için ilmek/may katsayısı
+    let (mut kx, mut ky) = (1.0, 1.0);
+    if let Some((x, y)) = ayar.yog {
+        let (eski_x, eski_y) = kalip_yogunlugu(asil);
+        if eski_x > 0.0 && eski_y > 0.0 {
+            kx = x / eski_x;
+            ky = y / eski_y;
+        }
+        let baz = doc.header.density_base_mm.max(1.0);
+        doc.header.density_x = x * baz / 10.0;
+        doc.header.density_y = y * baz / 10.0;
+    }
+    let ayni = |v: f64| (v - 1.0).abs() < 1e-9;
+    if ayni(fx) && ayni(fy) && ayni(kx) && ayni(ky) {
         return doc; // baz beden birebir aynı kalır
     }
     let hdr = doc.header.clone();
     let mm_modu = hdr.input_format == InputFormat::Mm;
 
     for (ei, el) in doc.elements.iter_mut().enumerate() {
-        if haric.get(ei).copied().unwrap_or(false) {
-            continue;
-        }
+        // Hariç tutulan eleman cm olarak aynı kalır, yalnızca yoğunluğa uyarlanır
+        let haric = ayar.haric.get(ei).copied().unwrap_or(false);
+        let (fx, fy) = if haric { (1.0, 1.0) } else { (fx, fy) };
         let aynali = el.mirrored;
         for side in [LineSide::Left, LineSide::Right] {
             // Aynalı elemanda sağ taraf soldan üretilir
             if aynali && side == LineSide::Right {
                 continue;
             }
-            let mut boy = Yuvarla::new(fy);
-            let mut en = Yuvarla::new(fx);
+            let mut boy = Yuvarla::new(fy * ky);
+            let mut en = Yuvarla::new(fx * kx);
             for line in el.lines_mut(side).iter_mut() {
                 if mm_modu {
                     line.height_mm *= fy;
@@ -144,8 +165,8 @@ fn olcekle(asil: &FormDocument, en_yuzde: f64, boy_yuzde: f64, haric: &[bool]) -
         for pts in [&mut el.left_points, &mut el.right_points] {
             for pt in pts.iter_mut() {
                 for o in pt.offsets.iter_mut() {
-                    o.x = (f64::from(o.x) * fx).round() as i32;
-                    o.y = (f64::from(o.y) * fy).round() as i32;
+                    o.x = (f64::from(o.x) * fx * kx).round() as i32;
+                    o.y = (f64::from(o.y) * fy * ky).round() as i32;
                 }
             }
         }
@@ -237,7 +258,7 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
     egui::Window::new("Beden Seti (XS – XXL)")
         .id(egui::Id::new("beden_seti_penceresi"))
         .open(&mut acik)
-        .default_size(vec2(920.0, 600.0))
+        .default_size(vec2(1020.0, 620.0))
         .min_size(vec2(700.0, 420.0))
         .collapsible(true)
         .resizable(true)
@@ -250,13 +271,21 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                 if ui.button("Tabloya doldur").clicked() {
                     s.adimdan_doldur();
                 }
-                ui.separator();
-                let hdr = &doc.header;
-                ui.label(format!(
-                    "İlmek yoğunluğu, 10 cm: {} ilmek × {} may",
-                    mm_to_stitches(100.0, hdr),
-                    mm_to_rows(100.0, hdr)
-                ));
+            });
+            ui.horizontal(|ui| {
+                ui.strong("İlmek yoğunluğu   1 cm en:");
+                let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
+                let a = ui.add(egui::DragValue::new(&mut x).speed(0.05).range(0.1..=50.0).max_decimals(2));
+                ui.label("ilmek");
+                ui.strong("   1 cm boy:");
+                let b = ui.add(egui::DragValue::new(&mut y).speed(0.05).range(0.1..=50.0).max_decimals(2));
+                ui.label("may");
+                if a.changed() || b.changed() {
+                    s.ayar.yog = Some((x, y));
+                }
+                if ui.button("Kalıbın yoğunluğu").clicked() {
+                    s.ayar.yog = None;
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Ölçeklenecek elemanlar:");
@@ -275,7 +304,7 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
             if !guncel {
                 let liste = (0..6)
                     .map(|i| {
-                        let d = olcekle(doc, s.ayar.en[i], s.ayar.boy[i], &s.ayar.haric);
+                        let d = olcekle(doc, s.ayar.en[i], s.ayar.boy[i], &s.ayar);
                         let g = Arc::new(evaluate_document_geometry(&d));
                         (d, g)
                     })
@@ -285,9 +314,9 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
 
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(390.0);
+                    ui.set_width(470.0);
                     egui::Grid::new("beden_tablo").striped(true).show(ui, |ui| {
-                        for baslik in ["Göster", "Beden", "En %", "Boy %", "En cm", "Boy cm", "Baz"] {
+                        for baslik in ["Göster", "Beden", "En %", "Boy %", "En cm", "Boy cm", "İlmek", "May", "Baz"] {
                             ui.strong(baslik);
                         }
                         ui.end_row();
@@ -306,9 +335,12 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                                 );
                             }
                             if let Some((_, _, l)) = &s.onbellek {
-                                let g = &l[i].1;
-                                ui.label(format!("{:.1}", g.max_width_mm / 10.0));
-                                ui.label(format!("{:.1}", g.total_height_mm / 10.0));
+                                let (d, g) = &l[i];
+                                let (en_mm, boy_mm) = olculer(g);
+                                ui.label(format!("{:.1}", en_mm / 10.0));
+                                ui.label(format!("{:.1}", boy_mm / 10.0));
+                                ui.label(mm_to_stitches(en_mm, &d.header).to_string());
+                                ui.label(mm_to_rows(boy_mm, &d.header).to_string());
                             }
                             if ui.radio(baz_mi, "").clicked() && !baz_mi {
                                 s.ayar.baz = i;
@@ -419,7 +451,7 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                 }
             }
         }
-        if uygula && s.secili != s.ayar.baz {
+        if uygula {
             undo.push("Beden uygula", doc);
             *doc = liste[s.secili].0.clone();
             doc.dirty = true;
@@ -430,6 +462,7 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                 s.ayar.boy[i] = ((100.0 + s.ayar.boy[i]) / (100.0 + ey) - 1.0) * 100.0;
             }
             s.ayar.baz = s.secili;
+            s.ayar.yog = None; // yeni yoğunluk artık kalıbın kendisinde
         }
     }
     // Yeni sekme açılınca pencere kapanır: yüzdeler yeni bedenin üstüne tekrar binmesin
@@ -437,6 +470,34 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
         ctx.data_mut(|d| d.insert_temp(acik_id, false));
     }
     yeni_belgeler
+}
+
+fn cizgi_noktalari(g: &DocumentGeometry) -> Vec<Vec<(f64, f64)>> {
+    let mut cizgiler = Vec::new();
+    for eg in &g.elements {
+        for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
+            let mut c = vec![(seg.start_mm.x, seg.start_mm.y)];
+            c.extend(seg.polyline_mm.iter().map(|p| (p.x, p.y)));
+            c.push((seg.end_mm.x, seg.end_mm.y));
+            cizgiler.push(c);
+        }
+    }
+    cizgiler
+}
+
+/// (min x, min y, max x, max y)
+fn sinirlar(cizgiler: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
+    let mut s = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &(x, y) in cizgiler.iter().flatten() {
+        s = (s.0.min(x), s.1.min(y), s.2.max(x), s.3.max(y));
+    }
+    s
+}
+
+/// Kalıbın bütününün (en, boy) ölçüsü, mm.
+fn olculer(g: &DocumentGeometry) -> (f64, f64) {
+    let (x0, y0, x1, y1) = sinirlar(&cizgi_noktalari(g));
+    ((x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
 /// Bedenleri aynı ölçekte üst üste çizer. Tekerlek: yakınlaştır, sürükle: kaydır.
@@ -460,22 +521,8 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum) -> bool {
     // (beden, çizgiler, min x, min y, max x, max y)
     let mut sekiller = Vec::new();
     for i in (0..6).filter(|&i| s.goster[i]) {
-        let mut cizgiler: Vec<Vec<(f64, f64)>> = Vec::new();
-        for eg in &liste[i].1.elements {
-            for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
-                let mut c = vec![(seg.start_mm.x, seg.start_mm.y)];
-                c.extend(seg.polyline_mm.iter().map(|p| (p.x, p.y)));
-                c.push((seg.end_mm.x, seg.end_mm.y));
-                cizgiler.push(c);
-            }
-        }
-        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-        for &(x, y) in cizgiler.iter().flatten() {
-            x0 = x0.min(x);
-            y0 = y0.min(y);
-            x1 = x1.max(x);
-            y1 = y1.max(y);
-        }
+        let cizgiler = cizgi_noktalari(&liste[i].1);
+        let (x0, y0, x1, y1) = sinirlar(&cizgiler);
         if x0 <= x1 {
             sekiller.push((i, cizgiler, x0, y0, x1, y1));
         }
