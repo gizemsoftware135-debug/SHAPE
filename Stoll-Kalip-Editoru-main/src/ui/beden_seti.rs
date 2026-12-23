@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use egui::{vec2, Color32, Pos2, Sense, Stroke};
+use egui::{vec2, Color32, Pos2, Sense, Stroke, Ui};
 
 use stoll_kalip_editoru::io::prepare_and_save_doc;
 use stoll_kalip_editoru::math::{
@@ -53,14 +53,11 @@ struct ElemanAyar {
 #[derive(Clone, PartialEq)]
 struct Ayar {
     baz: usize,
-    /// İsteğe bağlı baz (S) kilidi: false iken S üzerinde de ayar yapılabilir.
     baz_sabit: bool,
     elemanlar: Vec<ElemanAyar>,
-    /// Yeni ilmek yoğunluğu (1 cm en'de ilmek, 1 cm boy'da may). None: kalıbın kendi yoğunluğu.
     yog: Option<(f64, f64)>,
 }
 
-/// Kalıbın bir hali ve o haldeki beden ayarları.
 #[derive(Clone)]
 struct Iz {
     header: FormHeader,
@@ -83,7 +80,6 @@ impl Iz {
 }
 
 struct Durum {
-    /// Her uygulama için [önceki, sonraki] hal
     izler: Vec<[Iz; 2]>,
     ayar: Ayar,
     adim_en: f64,
@@ -97,17 +93,11 @@ struct Durum {
     zoom: f32,
     kaydir: egui::Vec2,
     mesaj: String,
-    /// Sağ tarafta çizim yerine ölçü tablosu gösterilsin
     tablo: bool,
-    /// Tablodaki işaret kuralı: true = artırma +, reglan −
     orgu_isareti: bool,
-    /// false: ilmek/may (ana tablo gibi), true: cm
     cm: bool,
-    /// Çizimde orijinale göre değişen kenarlar ve ölçüleri gösterilsin
     isaretle: bool,
-    /// Baz veya ayar değiştiğinde seçilen kalıp grid'ini otomatik yenile
     grid_oto_guncelle: bool,
-    /// Sırada bekleyen kayıt: (kalan kare, hepsi mi)
     bekleyen: Option<(u8, bool)>,
     onbellek: Option<(FormDocument, Ayar, Vec<(FormDocument, Arc<DocumentGeometry>)>)>,
 }
@@ -197,6 +187,136 @@ impl Durum {
     }
 }
 
+/// Grid Table'daki sol/sağ çizgi tıklamasından gelen adımı `doc` ve `undo` üzerinde uygular.
+pub fn uygula_cizgi_adimi(
+    ctx: &egui::Context,
+    doc: &mut FormDocument,
+    undo: &mut UndoStack,
+    elem_idx: usize,
+    side: LineSide,
+    line_idx: usize,
+    rows_delta: i32,
+    stitches_delta: i32,
+) -> bool {
+    let Some(el) = doc.elements.get(elem_idx) else {
+        return false;
+    };
+    let Some(line) = el.lines(side).get(line_idx) else {
+        return false;
+    };
+
+    let mut rows_val = f64::from(line.rows);
+    let mut stitches_val = f64::from(line.stitches);
+    let mut changed = false;
+
+    if rows_delta != 0 {
+        let mut d = f64::from(rows_delta);
+        let _ = numeric_step_value(&mut rows_val, &mut d, 1.0, (0.0, 9999.0));
+        changed = true;
+    }
+    if stitches_delta != 0 {
+        let mut d = f64::from(stitches_delta);
+        let _ = numeric_step_value(&mut stitches_val, &mut d, 1.0, (-9999.0, 9999.0));
+        changed = true;
+    }
+    if !changed {
+        return false;
+    }
+
+    let bitis_mesafeleri = snapshot_endline_distances(doc);
+    undo.push("Beden Seti çizgi adımı", doc);
+
+    let hdr = doc.header.clone();
+    let mirrored = doc.elements[elem_idx].mirrored;
+    if let Some(target) = doc.elements[elem_idx].lines_mut(side).get_mut(line_idx) {
+        target.rows = rows_val.round() as i32;
+        target.stitches = stitches_val.round() as i32;
+        recalc_line_from_stitches_and_rows_for_side(target, &hdr, side);
+    }
+    if mirrored && side == LineSide::Left {
+        sync_mirrored_right_lines(&mut doc.elements[elem_idx], &hdr);
+    }
+    auto_sync_closing_lines(doc);
+    sync_all_endline_elements(doc, &bitis_mesafeleri);
+    sync_all_mirrored_elements(doc);
+    doc.dirty = true;
+
+    let kutu = ctx.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(egui::Id::new("beden_seti_durum"), || {
+            Arc::new(Mutex::new(Durum::default()))
+        })
+        .clone()
+    });
+    if let Ok(mut s) = kutu.lock() {
+        s.onbellek = None;
+        s.mesaj = format!(
+            "{} çizgi #{}: may {:+}, ilmek {:+}",
+            if side == LineSide::Left { "Sol" } else { "Sağ" },
+            line_idx + 1,
+            rows_delta,
+            stitches_delta
+        );
+    }
+    ctx.request_repaint();
+    true
+}
+
+fn numeric_step_value(
+    deger: &mut f64,
+    yon_adim: &mut f64,
+    adim: f64,
+    (en_az, en_cok): (f64, f64),
+) -> bool {
+    let onceki = *deger;
+    let next = (*deger + *yon_adim * adim).clamp(en_az, en_cok);
+    *deger = (next * 100.0).round() / 100.0;
+    (*deger - onceki).abs() > 1e-9
+}
+
+fn numeric(
+    ui: &mut Ui,
+    deger: &mut f64,
+    adim: f64,
+    (en_az, en_cok): (f64, f64),
+    ek: &str,
+) -> bool {
+    let onceki = *deger;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let dec_btn = ui.add_sized(vec2(24.0, 24.0), egui::Button::new("▼"));
+        let mut drag_buf = *deger;
+        let dv = ui.add_sized(
+            vec2(72.0, 24.0),
+            egui::DragValue::new(&mut drag_buf)
+                .speed(adim * 0.25)
+                .range(en_az..=en_cok)
+                .max_decimals(2)
+                .suffix(ek),
+        );
+        let inc_btn = ui.add_sized(vec2(24.0, 24.0), egui::Button::new("▲"));
+
+        let mut next = drag_buf;
+        let step_dir = if dec_btn.clicked() {
+            -1.0
+        } else if inc_btn.clicked() {
+            1.0
+        } else {
+            0.0
+        };
+        if step_dir != 0.0 {
+            let base = if dv.changed() { drag_buf } else { *deger };
+            let mut tmp = base;
+            let mut delta = step_dir;
+            let _ = numeric_step_value(&mut tmp, &mut delta, adim, (en_az, en_cok));
+            next = tmp;
+        } else if dv.changed() {
+            next = drag_buf.clamp(en_az, en_cok);
+        }
+        *deger = (next * 100.0).round() / 100.0;
+    });
+    (*deger - onceki).abs() > 1e-9
+}
+
 fn eleman_gorunen_ad(idx: usize, el: &ShapeElement) -> String {
     let tur = element_art_label_tr(el.art_tag_id);
     let ozel_ad = el.name.trim();
@@ -207,7 +327,6 @@ fn eleman_gorunen_ad(idx: usize, el: &ShapeElement) -> String {
     }
 }
 
-/// Toplam üzerinden yuvarlar: satır satır yuvarlama hatası birikmez.
 #[derive(Default)]
 struct Yuvarla {
     hedef: f64,
@@ -229,7 +348,6 @@ impl Yuvarla {
     }
 }
 
-/// Kalıbın yoğunluğu, 1 cm'deki (ilmek, may) olarak.
 fn kalip_yogunlugu(d: &FormDocument) -> (f64, f64) {
     let baz = d.header.density_base_mm.max(1.0);
     (
@@ -630,34 +748,6 @@ fn yaz_sayi(v: f64, cm: bool, mm: bool) -> String {
     } else {
         format!("{v:.0}")
     }
-}
-
-fn numeric(
-    ui: &mut egui::Ui,
-    deger: &mut f64,
-    adim: f64,
-    (en_az, en_cok): (f64, f64),
-    ek: &str,
-) -> bool {
-    let onceki = *deger;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if ui.add_sized(vec2(22.0, 22.0), egui::Button::new("−")).clicked() {
-            *deger = (*deger - adim).max(en_az);
-        }
-        ui.add_sized(
-            vec2(68.0, 22.0),
-            egui::DragValue::new(deger)
-                .speed(adim * 0.2)
-                .range(en_az..=en_cok)
-                .max_decimals(2)
-                .suffix(ek),
-        );
-        if ui.add_sized(vec2(22.0, 22.0), egui::Button::new("+")).clicked() {
-            *deger = (*deger + adim).min(en_cok);
-        }
-    });
-    *deger != onceki
 }
 
 fn ust_panel(
