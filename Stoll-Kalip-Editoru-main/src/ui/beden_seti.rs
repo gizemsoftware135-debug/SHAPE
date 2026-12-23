@@ -9,7 +9,7 @@ use stoll_kalip_editoru::io::prepare_and_save_doc;
 use stoll_kalip_editoru::math::{
     auto_sync_closing_lines, evaluate_document_geometry, mm_to_rows, mm_to_stitches,
     recalc_line_from_mm_for_side, recalc_line_from_stitches_and_rows_for_side,
-    sync_all_mirrored_elements, DocumentGeometry,
+    snapshot_endline_distances, sync_all_endline_elements, sync_all_mirrored_elements, DocumentGeometry,
 };
 use stoll_kalip_editoru::model::{FormDocument, InputFormat, LineSide, UndoStack};
 
@@ -36,6 +36,11 @@ struct Ayar {
     en: [f64; 6],
     boy: [f64; 6],
     haric: Vec<bool>,
+    /// Yaka açıklığı (en) ve düşüklüğü (boy) yüzdeleri
+    yaka_en: [f64; 6],
+    yaka_boy: [f64; 6],
+    /// Hangi elemanlar yaka
+    yaka: Vec<bool>,
     /// Yeni ilmek yoğunluğu (1 cm en'de ilmek, 1 cm boy'da may). None: kalıbın kendi yoğunluğu.
     yog: Option<(f64, f64)>,
 }
@@ -44,6 +49,8 @@ struct Durum {
     ayar: Ayar,
     adim_en: f64,
     adim_boy: f64,
+    adim_yaka_en: f64,
+    adim_yaka_boy: f64,
     goster: [bool; 6],
     secili: usize,
     hiza: Hiza,
@@ -56,11 +63,22 @@ struct Durum {
 impl Default for Durum {
     fn default() -> Self {
         let mut d = Self {
-            ayar: Ayar { baz: 2, en: [0.0; 6], boy: [0.0; 6], haric: Vec::new(), yog: None },
+            ayar: Ayar {
+                baz: 1,
+                en: [0.0; 6],
+                boy: [0.0; 6],
+                haric: Vec::new(),
+                yaka_en: [0.0; 6],
+                yaka_boy: [0.0; 6],
+                yaka: Vec::new(),
+                yog: None,
+            },
             adim_en: 5.0,
             adim_boy: 3.0,
+            adim_yaka_en: 3.0,
+            adim_yaka_boy: 2.0,
             goster: [true; 6],
-            secili: 3,
+            secili: 2,
             hiza: Hiza::Alt,
             zoom: 1.0,
             kaydir: egui::Vec2::ZERO,
@@ -78,6 +96,8 @@ impl Durum {
             let fark = i as f64 - self.ayar.baz as f64;
             self.ayar.en[i] = fark * self.adim_en;
             self.ayar.boy[i] = fark * self.adim_boy;
+            self.ayar.yaka_en[i] = fark * self.adim_yaka_en;
+            self.ayar.yaka_boy[i] = fark * self.adim_yaka_boy;
         }
     }
 }
@@ -114,7 +134,12 @@ fn kalip_yogunlugu(d: &FormDocument) -> (f64, f64) {
     (d.header.density_x * 10.0 / baz, d.header.density_y * 10.0 / baz)
 }
 
-fn olcekle(asil: &FormDocument, en_yuzde: f64, boy_yuzde: f64, ayar: &Ayar) -> FormDocument {
+fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
+    let (en_yuzde, boy_yuzde) = (ayar.en[beden], ayar.boy[beden]);
+    let yaka_fx = 1.0 + ayar.yaka_en[beden] / 100.0;
+    let yaka_fy = 1.0 + ayar.yaka_boy[beden] / 100.0;
+    // Bitiş çizgisine bağlı elemanların (yaka vb.) asıl mesafeleri
+    let bitis_mesafeleri = snapshot_endline_distances(asil);
     let mut doc = asil.clone();
     let fx = 1.0 + en_yuzde / 100.0;
     let fy = 1.0 + boy_yuzde / 100.0;
@@ -131,7 +156,7 @@ fn olcekle(asil: &FormDocument, en_yuzde: f64, boy_yuzde: f64, ayar: &Ayar) -> F
         doc.header.density_y = y * baz / 10.0;
     }
     let ayni = |v: f64| (v - 1.0).abs() < 1e-9;
-    if ayni(fx) && ayni(fy) && ayni(kx) && ayni(ky) {
+    if [fx, fy, kx, ky, yaka_fx, yaka_fy].iter().all(|&v| ayni(v)) {
         return doc; // baz beden birebir aynı kalır
     }
     let hdr = doc.header.clone();
@@ -140,7 +165,12 @@ fn olcekle(asil: &FormDocument, en_yuzde: f64, boy_yuzde: f64, ayar: &Ayar) -> F
     for (ei, el) in doc.elements.iter_mut().enumerate() {
         // Hariç tutulan eleman cm olarak aynı kalır, yalnızca yoğunluğa uyarlanır
         let haric = ayar.haric.get(ei).copied().unwrap_or(false);
-        let (fx, fy) = if haric { (1.0, 1.0) } else { (fx, fy) };
+        let yaka = ayar.yaka.get(ei).copied().unwrap_or(false);
+        let (fx, fy) = match (haric, yaka) {
+            (true, _) => (1.0, 1.0),
+            (false, true) => (yaka_fx, yaka_fy),
+            (false, false) => (fx, fy),
+        };
         let aynali = el.mirrored;
         for side in [LineSide::Left, LineSide::Right] {
             // Aynalı elemanda sağ taraf soldan üretilir
@@ -173,6 +203,9 @@ fn olcekle(asil: &FormDocument, en_yuzde: f64, boy_yuzde: f64, ayar: &Ayar) -> F
     }
     sync_all_mirrored_elements(&mut doc);
     auto_sync_closing_lines(&mut doc);
+    // Tabloda boy elle değiştirildiğindeki gibi: yaka vb. bitiş çizgisine yeniden oturtulur
+    sync_all_endline_elements(&mut doc, &bitis_mesafeleri);
+    sync_all_mirrored_elements(&mut doc);
     doc
 }
 
@@ -228,6 +261,221 @@ fn bos_yol(klasor: &Path, ad: &str, uz: &str) -> PathBuf {
     yol
 }
 
+#[derive(Default)]
+struct Eylem {
+    uygula: bool,
+    ac_secili: bool,
+    ac_hepsi: bool,
+    kaydet_secili: bool,
+    kaydet_hepsi: bool,
+}
+
+/// Yalnızca bu pencerede yazıları ve tıklama alanlarını büyütür.
+fn buyuk_yazi(ui: &mut egui::Ui) {
+    let stil = ui.style_mut();
+    for (tur, boyut) in [
+        (egui::TextStyle::Small, 13.0),
+        (egui::TextStyle::Body, 16.0),
+        (egui::TextStyle::Button, 16.0),
+        (egui::TextStyle::Monospace, 15.0),
+        (egui::TextStyle::Heading, 20.0),
+    ] {
+        stil.text_styles.insert(tur, egui::FontId::proportional(boyut));
+    }
+    stil.spacing.interact_size.y = 28.0;
+    stil.spacing.button_padding = vec2(10.0, 5.0);
+    stil.spacing.item_spacing = vec2(9.0, 7.0);
+    stil.spacing.slider_width = 170.0;
+    stil.spacing.icon_width = 20.0;
+}
+
+/// Üstteki büyük renkli beden butonları.
+fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
+    ui.horizontal_wrapped(|ui| {
+        for i in 0..6 {
+            let secili = s.secili == i;
+            let ad = if s.ayar.baz == i {
+                format!("{} (baz)", ADLAR[i])
+            } else {
+                ADLAR[i].to_string()
+            };
+            let yazi = egui::RichText::new(ad)
+                .size(20.0)
+                .strong()
+                .color(if secili { Color32::WHITE } else { RENKLER[i] });
+            let buton = egui::Button::new(yazi)
+                .fill(if secili { RENKLER[i] } else { Color32::WHITE })
+                .stroke(Stroke::new(2.0, RENKLER[i]))
+                .min_size(vec2(96.0, 42.0));
+            if ui.add(buton).clicked() {
+                s.secili = i;
+                s.goster[i] = true;
+            }
+        }
+    });
+}
+
+fn baslik(ui: &mut egui::Ui, metin: &str) {
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(metin).size(18.0).strong());
+}
+
+fn genis_buton(ui: &mut egui::Ui, metin: &str, renk: Color32) -> bool {
+    let yazi = egui::RichText::new(metin).color(Color32::WHITE).strong();
+    ui.add_sized(vec2(380.0, 38.0), egui::Button::new(yazi).fill(renk))
+        .clicked()
+}
+
+fn sol_panel(ui: &mut egui::Ui, s: &mut Durum, doc: &FormDocument, e: &mut Eylem) {
+    let secili = s.secili;
+    let ad = ADLAR[secili];
+
+    // Her bedenin (en cm, boy cm, ilmek, may) sonucu
+    let sonuc: Vec<(f64, f64, i32, i32)> = s
+        .onbellek
+        .as_ref()
+        .map(|(_, _, l)| {
+            l.iter()
+                .map(|(d, g)| {
+                    let (en, boy) = olculer(g);
+                    (en / 10.0, boy / 10.0, mm_to_stitches(en, &d.header), mm_to_rows(boy, &d.header))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    ui.group(|ui| {
+        if let Some(&(en, boy, ilmek, may)) = sonuc.get(secili) {
+            ui.label(egui::RichText::new(format!("{ad} bedeni")).size(22.0).strong().color(RENKLER[secili]));
+            ui.label(egui::RichText::new(format!("En {en:.1} cm   •   Boy {boy:.1} cm")).size(18.0));
+            ui.label(egui::RichText::new(format!("{ilmek} ilmek   •   {may} may")).size(18.0));
+        }
+        ui.add_space(4.0);
+        let serbest = s.ayar.baz != secili;
+        if !serbest {
+            ui.label("Bu baz beden: orijinal kalıp.");
+        }
+        ui.add_enabled_ui(serbest, |ui| {
+            egui::Grid::new("secili_oranlar").num_columns(2).show(ui, |ui| {
+                let a = &mut s.ayar;
+                for (etiket, deger) in [
+                    ("Gövde en", &mut a.en[secili]),
+                    ("Gövde boy", &mut a.boy[secili]),
+                    ("Yaka açıklığı", &mut a.yaka_en[secili]),
+                    ("Yaka düşüklüğü", &mut a.yaka_boy[secili]),
+                ] {
+                    ui.label(etiket);
+                    ui.add(
+                        egui::Slider::new(deger, -40.0..=60.0)
+                            .clamping(egui::SliderClamping::Never)
+                            .max_decimals(1)
+                            .suffix(" %"),
+                    );
+                    ui.end_row();
+                }
+            });
+        });
+    });
+
+    baslik(ui, "İlmek yoğunluğu (1 cm)");
+    let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
+    ui.horizontal(|ui| {
+        ui.label("En:");
+        let a = ui.add(egui::DragValue::new(&mut x).speed(0.05).range(0.1..=50.0).max_decimals(2).suffix(" ilmek"));
+        ui.label("Boy:");
+        let b = ui.add(egui::DragValue::new(&mut y).speed(0.05).range(0.1..=50.0).max_decimals(2).suffix(" may"));
+        if a.changed() || b.changed() {
+            s.ayar.yog = Some((x, y));
+        }
+        if ui.button("Sıfırla").clicked() {
+            s.ayar.yog = None;
+        }
+    });
+
+    baslik(ui, "Orijinal kalıp hangi beden?");
+    ui.horizontal_wrapped(|ui| {
+        for i in 0..6 {
+            if ui.radio(s.ayar.baz == i, ADLAR[i]).clicked() && s.ayar.baz != i {
+                s.ayar.baz = i;
+                s.adimdan_doldur();
+            }
+        }
+    });
+
+    baslik(ui, "Kaydet");
+    if genis_buton(ui, &format!("💾 {ad} bedenini kaydet"), RENKLER[secili]) {
+        e.kaydet_secili = true;
+    }
+    if genis_buton(ui, "💾 Gösterilen bedenlerin hepsini kaydet", Color32::from_rgb(0x16, 0x8A, 0x45)) {
+        e.kaydet_hepsi = true;
+    }
+    if !s.mesaj.is_empty() {
+        ui.label(&s.mesaj);
+    }
+
+    baslik(ui, "Tüm bedenler");
+    egui::Grid::new("beden_tablo").striped(true).spacing(vec2(20.0, 8.0)).show(ui, |ui| {
+        for b in ["Beden", "En cm", "Boy cm", "İlmek", "May"] {
+            ui.strong(b);
+        }
+        ui.end_row();
+        for (i, &(en, boy, ilmek, may)) in sonuc.iter().enumerate() {
+            let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
+            if ui.selectable_label(secili == i, ad).clicked() {
+                s.secili = i;
+                s.goster[i] = true;
+            }
+            ui.label(format!("{en:.1}"));
+            ui.label(format!("{boy:.1}"));
+            ui.label(ilmek.to_string());
+            ui.label(may.to_string());
+            ui.end_row();
+        }
+    });
+
+    ui.add_space(6.0);
+    ui.collapsing("Beden arası artış (hepsine uygula)", |ui| {
+        egui::Grid::new("adimlar").num_columns(2).show(ui, |ui| {
+            for (etiket, deger) in [
+                ("Gövde en", &mut s.adim_en),
+                ("Gövde boy", &mut s.adim_boy),
+                ("Yaka açıklığı", &mut s.adim_yaka_en),
+                ("Yaka düşüklüğü", &mut s.adim_yaka_boy),
+            ] {
+                ui.label(etiket);
+                ui.add(egui::DragValue::new(deger).speed(0.1).range(0.0..=30.0).suffix(" %"));
+                ui.end_row();
+            }
+        });
+        if ui.button("Tüm bedenlere uygula").clicked() {
+            s.adimdan_doldur();
+        }
+    });
+    ui.collapsing("Elemanlar (yaka seçimi)", |ui| {
+        egui::Grid::new("elemanlar").num_columns(3).show(ui, |ui| {
+            for i in 0..s.ayar.haric.len() {
+                ui.label(format!("Eleman {}", i + 1));
+                let mut dahil = !s.ayar.haric[i];
+                ui.checkbox(&mut dahil, "Ölçeklensin");
+                s.ayar.haric[i] = !dahil;
+                ui.checkbox(&mut s.ayar.yaka[i], "Yaka");
+                ui.end_row();
+            }
+        });
+    });
+    ui.collapsing("Diğer işlemler", |ui| {
+        if ui.button(format!("{ad} bedenini yeni sekmede aç")).clicked() {
+            e.ac_secili = true;
+        }
+        if ui.button("Tüm bedenleri yeni sekmelerde aç").clicked() {
+            e.ac_hepsi = true;
+        }
+        if ui.button(format!("{ad} ölçüsünü bu kalıba uygula (Geri Al ile döner)")).clicked() {
+            e.uygula = true;
+        }
+    });
+}
+
 /// Butona basıldıktan sonra her karede çağrılır.
 /// Dönen belgeler yeni sekme olarak açılmalıdır.
 pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -> Vec<FormDocument> {
@@ -247,153 +495,85 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
     };
     let s = &mut *s;
     s.ayar.haric.resize(doc.elements.len(), false);
+    for el in doc.elements.iter().skip(s.ayar.yaka.len()) {
+        s.ayar.yaka.push(matches!(el.art_tag_id, 2 | 7)); // yaka elemanı türleri
+    }
+    s.ayar.yaka.truncate(doc.elements.len());
 
     let mut acik = true;
-    let mut uygula = false;
-    let mut ac_secili = false;
-    let mut ac_hepsi = false;
-    let mut kaydet_secili = false;
-    let mut kaydet_hepsi = false;
+    let mut e = Eylem::default();
 
-    egui::Window::new("Beden Seti (XS – XXL)")
-        .id(egui::Id::new("beden_seti_penceresi"))
+    // Değişmediyse hesabı tekrarlama
+    let guncel = s.onbellek.as_ref().is_some_and(|(d, a, _)| {
+        d.header == doc.header && d.elements == doc.elements && *a == s.ayar
+    });
+    if !guncel {
+        let liste = (0..6)
+            .map(|i| {
+                let d = olcekle(doc, i, &s.ayar);
+                let g = Arc::new(evaluate_document_geometry(&d));
+                (d, g)
+            })
+            .collect();
+        s.onbellek = Some((doc.clone(), s.ayar.clone(), liste));
+        ctx.request_repaint();
+    }
+
+    let ekran = ctx.screen_rect().size();
+    egui::Window::new("Beden Seti")
+        .id(egui::Id::new("beden_seti_penceresi_v2"))
         .open(&mut acik)
-        .default_size(vec2(1020.0, 620.0))
-        .min_size(vec2(700.0, 420.0))
+        .default_pos(egui::pos2(10.0, 30.0))
+        .default_size(vec2((ekran.x - 40.0).min(1200.0), (ekran.y - 90.0).min(760.0)))
+        .min_size(vec2(760.0, 460.0))
         .collapsible(true)
         .resizable(true)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Adım  En %");
-                ui.add(egui::DragValue::new(&mut s.adim_en).speed(0.1).range(0.0..=30.0));
-                ui.label("Boy %");
-                ui.add(egui::DragValue::new(&mut s.adim_boy).speed(0.1).range(0.0..=30.0));
-                if ui.button("Tabloya doldur").clicked() {
-                    s.adimdan_doldur();
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.strong("İlmek yoğunluğu   1 cm en:");
-                let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
-                let a = ui.add(egui::DragValue::new(&mut x).speed(0.05).range(0.1..=50.0).max_decimals(2));
-                ui.label("ilmek");
-                ui.strong("   1 cm boy:");
-                let b = ui.add(egui::DragValue::new(&mut y).speed(0.05).range(0.1..=50.0).max_decimals(2));
-                ui.label("may");
-                if a.changed() || b.changed() {
-                    s.ayar.yog = Some((x, y));
-                }
-                if ui.button("Kalıbın yoğunluğu").clicked() {
-                    s.ayar.yog = None;
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Ölçeklenecek elemanlar:");
-                for (i, haric) in s.ayar.haric.iter_mut().enumerate() {
-                    let mut dahil = !*haric;
-                    ui.checkbox(&mut dahil, format!("Eleman {}", i + 1));
-                    *haric = !dahil;
-                }
-            });
+            buyuk_yazi(ui);
+            beden_secici(ui, s);
             ui.separator();
-
-            // Değişmediyse hesabı tekrarlama
-            let guncel = s.onbellek.as_ref().is_some_and(|(d, a, _)| {
-                d.header == doc.header && d.elements == doc.elements && *a == s.ayar
-            });
-            if !guncel {
-                let liste = (0..6)
-                    .map(|i| {
-                        let d = olcekle(doc, s.ayar.en[i], s.ayar.boy[i], &s.ayar);
-                        let g = Arc::new(evaluate_document_geometry(&d));
-                        (d, g)
-                    })
-                    .collect();
-                s.onbellek = Some((doc.clone(), s.ayar.clone(), liste));
-            }
-
+            let yukseklik = ui.available_height().max(380.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(470.0);
-                    egui::Grid::new("beden_tablo").striped(true).show(ui, |ui| {
-                        for baslik in ["Göster", "Beden", "En %", "Boy %", "En cm", "Boy cm", "İlmek", "May", "Baz"] {
-                            ui.strong(baslik);
-                        }
-                        ui.end_row();
-                        for i in 0..6 {
-                            ui.checkbox(&mut s.goster[i], "");
-                            let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
-                            if ui.selectable_label(s.secili == i, ad).clicked() {
-                                s.secili = i;
-                                s.goster[i] = true;
-                            }
-                            let baz_mi = s.ayar.baz == i;
-                            for v in [&mut s.ayar.en[i], &mut s.ayar.boy[i]] {
-                                ui.add_enabled(
-                                    !baz_mi,
-                                    egui::DragValue::new(v).speed(0.25).range(-60.0..=100.0),
-                                );
-                            }
-                            if let Some((_, _, l)) = &s.onbellek {
-                                let (d, g) = &l[i];
-                                let (en_mm, boy_mm) = olculer(g);
-                                ui.label(format!("{:.1}", en_mm / 10.0));
-                                ui.label(format!("{:.1}", boy_mm / 10.0));
-                                ui.label(mm_to_stitches(en_mm, &d.header).to_string());
-                                ui.label(mm_to_rows(boy_mm, &d.header).to_string());
-                            }
-                            if ui.radio(baz_mi, "").clicked() && !baz_mi {
-                                s.ayar.baz = i;
-                                s.adimdan_doldur();
-                            }
-                            ui.end_row();
-                        }
-                    });
-                    ui.add_space(8.0);
-                    let ad = ADLAR[s.secili];
-                    if ui.button(format!("💾 {ad} bedenini kaydet…")).clicked() {
-                        kaydet_secili = true;
-                    }
-                    if ui.button("💾 İşaretli bedenleri ayrı ayrı kaydet…").clicked() {
-                        kaydet_hepsi = true;
-                    }
-                    ui.separator();
-                    if ui.button(format!("{ad} bedenini yeni sekmede aç")).clicked() {
-                        ac_secili = true;
-                    }
-                    if ui.button("Tüm bedenleri yeni sekmelerde aç").clicked() {
-                        ac_hepsi = true;
-                    }
-                    if ui
-                        .button(format!("{ad} ölçüsünü bu kalıba uygula (Geri Al ile döner)"))
-                        .clicked()
-                    {
-                        uygula = true;
-                    }
-                    if !s.mesaj.is_empty() {
-                        ui.separator();
-                        ui.label(&s.mesaj);
-                    }
+                    ui.set_width(400.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("beden_sol")
+                        .max_height(yukseklik)
+                        .show(ui, |ui| sol_panel(ui, s, doc, &mut e));
                 });
                 ui.separator();
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Göster:");
+                        for i in 0..6 {
+                            let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
+                            ui.checkbox(&mut s.goster[i], ad);
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Hizala:");
-                        ui.radio_value(&mut s.hiza, Hiza::Alt, "Alttan");
-                        ui.radio_value(&mut s.hiza, Hiza::Orta, "Ortadan");
-                        ui.radio_value(&mut s.hiza, Hiza::Ust, "Üstten (yaka)");
+                        ui.selectable_value(&mut s.hiza, Hiza::Alt, "Alttan");
+                        ui.selectable_value(&mut s.hiza, Hiza::Orta, "Ortadan");
+                        ui.selectable_value(&mut s.hiza, Hiza::Ust, "Yakadan");
+                        ui.separator();
+                        if ui.button("➕").clicked() {
+                            s.zoom = (s.zoom * 1.25).min(12.0);
+                        }
+                        if ui.button("➖").clicked() {
+                            s.zoom = (s.zoom / 1.25).max(0.2);
+                        }
                         if ui.button("Sığdır").clicked() {
                             s.zoom = 1.0;
                             s.kaydir = egui::Vec2::ZERO;
                         }
                     });
-                    ui.label("Çizgiye tıkla: bedeni seç  •  Çift tıkla: kaydet");
                     if onizleme(ui, s) {
-                        kaydet_secili = true;
+                        e.kaydet_secili = true;
                     }
                 });
             });
         });
+    let Eylem { uygula, ac_secili, ac_hepsi, kaydet_secili, kaydet_hepsi } = e;
 
     if let Some((_, _, liste)) = &s.onbellek {
         let hazirla = |i: usize| {
@@ -456,10 +636,12 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
             *doc = liste[s.secili].0.clone();
             doc.dirty = true;
             // Uygulanan beden yeni baz olur; yüzdeler ona göre yeniden hesaplanır
-            let (ex, ey) = (s.ayar.en[s.secili], s.ayar.boy[s.secili]);
-            for i in 0..6 {
-                s.ayar.en[i] = ((100.0 + s.ayar.en[i]) / (100.0 + ex) - 1.0) * 100.0;
-                s.ayar.boy[i] = ((100.0 + s.ayar.boy[i]) / (100.0 + ey) - 1.0) * 100.0;
+            let a = &mut s.ayar;
+            for dizi in [&mut a.en, &mut a.boy, &mut a.yaka_en, &mut a.yaka_boy] {
+                let yeni_baz = dizi[s.secili];
+                for v in dizi.iter_mut() {
+                    *v = ((100.0 + *v) / (100.0 + yeni_baz) - 1.0) * 100.0;
+                }
             }
             s.ayar.baz = s.secili;
             s.ayar.yog = None; // yeni yoğunluk artık kalıbın kendisinde
@@ -547,7 +729,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum) -> bool {
             Hiza::Orta => (y0 + y1) * 0.5,
             Hiza::Ust => y1 - yuk * 0.5,
         };
-        let kalinlik = if *i == s.secili { 2.6 } else { 1.2 };
+        let kalinlik = if *i == s.secili { 3.8 } else { 1.6 };
         for c in cizgiler {
             let nokta: Vec<Pos2> = c
                 .iter()
@@ -561,6 +743,14 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum) -> bool {
             painter.add(egui::Shape::line(nokta, Stroke::new(kalinlik, RENKLER[*i])));
         }
     }
+
+    painter.text(
+        alan.left_top() + vec2(10.0, 8.0),
+        egui::Align2::LEFT_TOP,
+        format!("{}  •  çizgiye tıkla: seç, çift tıkla: kaydet", ADLAR[s.secili]),
+        egui::FontId::proportional(16.0),
+        RENKLER[s.secili],
+    );
 
     if yakin.is_empty() {
         return false;
