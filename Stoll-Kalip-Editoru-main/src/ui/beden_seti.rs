@@ -460,7 +460,12 @@ s.goster[i] = true;
 }
 });
 }
-fn taraf_olculeri(segments: &[SegmentSpan], bitis: Option, cm: bool, mm: bool) -> [f64; 4] {
+fn taraf_olculeri(
+segments: &[SegmentSpan],
+bitis: Option,
+cm: bool,
+mm: bool,
+) -> [f64; 4] {
 let Some(ilk) = segments.first() else {
 return [0.0; 4];
 };
@@ -757,7 +762,11 @@ yaz_sayi(yeni.2, cm, mm)
 ));
 }
 }
-pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -> Vec {
+pub fn show(
+ctx: &egui::Context,
+doc: &mut FormDocument,
+undo: &mut UndoStack,
+) -> Vec {
 let acik_id = egui::Id::new("beden_seti_acik");
 let mut yeni_belgeler = Vec::new();
 if !ctx.data(|d| d.get_temp::(acik_id).unwrap_or(false)) {
@@ -979,7 +988,8 @@ Err(e) => format!("{}: {e}", ADLAR[i]),
 }
 if kaydet_hepsi {
 let ust = stoll_kalip_editoru::catalog::suspend_topmost_for_native_dialog();
-let mut pencere = rfd::FileDialog::new().set_title("Bedenlerin kaydedileceği klasör");
+let mut pencere =
+rfd::FileDialog::new().set_title("Bedenlerin kaydedileceği klasör");
 if let Some(k) = doc.file_path.as_deref().and_then(Path::parent) {
 pencere = pencere.set_directory(k);
 }
@@ -1099,7 +1109,11 @@ let fark = |ui: &mut egui::Ui, eski: String, yeni: String| {
 if eski == yeni {
 ui.label(eski);
 } else {
-ui.label(egui::RichText::new(format!("{eski} → {yeni}")).color(kirmizi).strong());
+ui.label(
+egui::RichText::new(format!("{eski} → {yeni}"))
+.color(kirmizi)
+.strong(),
+);
 }
 };
 const TURLER: [&str; 4] = ["Taban/en", "Düz", "Artırma", "Reglan"];
@@ -1304,8 +1318,8 @@ let kalinlik = if *i == s.secili { 3.8 } else { 1.6 };
 for c in cizgiler {
 let nokta: Vec = c
 .iter()
-.map(|&(x, y)| merkez + vec2((x - cx) as f32, -(y - kayma_y
-) as f32) * olcek)
+.map(|&(x, y)| merkez + vec2((x - cx) as f32, -(y - kayma_y)
+as f32) * olcek)
 .collect();
 if let Some(p) = imlec {
 if !yakin.contains(i) && nokta.windows(2).any(|w| uzaklik(p, w[0], w[1]) <= 7.0) {
@@ -1323,7 +1337,7 @@ Stroke::new(kalinlik, RENKLER[*i]),
 }
 }
 }
-if let (true, Some(), Some(ys)) = (isaretle && s.secili != baz, yer_baz, yer_secili) {
+if let (true, Some(_), Some(ys)) = (isaretle && s.secili != baz, yer_baz, yer_secili) {
 let ekrana = |x: f64, y: f64, (cx, ky): (f64, f64)| {
 merkez + vec2((x - cx) as f32, -(y - ky) as f32) * olcek
 };
@@ -1352,7 +1366,7 @@ else {
 continue;
 };
 if side == LineSide::Right {
-let ayni = |d: &ShapeElement, l: &| {
+let ayni = |d: &ShapeElement, l: &LineSegment| {
 d.lines(LineSide::Left)
 .get(li)
 .is_some_and(|sol| olcu(sol) == olcu(l))
