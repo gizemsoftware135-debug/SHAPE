@@ -50,8 +50,6 @@ struct Ayar {
     boy_sabit: bool,
     /// Hangi elemanlar yaka
     yaka: Vec<bool>,
-    /// Yeni ilmek yoğunluğu (1 cm en'de ilmek, 1 cm boy'da may). None: kalıbın kendi yoğunluğu.
-    yog: Option<(f64, f64)>,
 }
 
 /// Kalıbın bir hali ve o haldeki beden ayarları.
@@ -114,7 +112,6 @@ impl Default for Durum {
                 reg_boy: [0.0; 6],
                 reg_en: [0.0; 6],
                 boy_sabit: true,
-                yog: None,
             },
             adim_en: 5.0,
             adim_boy: 3.0,
@@ -193,30 +190,18 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
     let mut doc = asil.clone();
     let fx = 1.0 + en_yuzde / 100.0;
     let fy = 1.0 + boy_yuzde / 100.0;
-    // Yeni yoğunlukta aynı cm'yi vermek için ilmek/may katsayısı
-    let (mut kx, mut ky) = (1.0, 1.0);
-    if let Some((x, y)) = ayar.yog {
-        let (eski_x, eski_y) = kalip_yogunlugu(asil);
-        if eski_x > 0.0 && eski_y > 0.0 {
-            kx = x / eski_x;
-            ky = y / eski_y;
-        }
-        let baz = doc.header.density_base_mm.max(1.0);
-        doc.header.density_x = x * baz / 10.0;
-        doc.header.density_y = y * baz / 10.0;
-    }
     // Artırma / reglan: gövde oranı + ek yüzde
     let art = (fx + ayar.art_en[beden] / 100.0, fy + ayar.art_boy[beden] / 100.0);
     let reg = (fx + ayar.reg_en[beden] / 100.0, fy + ayar.reg_boy[beden] / 100.0);
     let ayni = |v: f64| (v - 1.0).abs() < 1e-9;
-    if [fx, fy, kx, ky, yaka_fx, yaka_fy, art.0, art.1, reg.0, reg.1].iter().all(|&v| ayni(v)) {
+    if [fx, fy, yaka_fx, yaka_fy, art.0, art.1, reg.0, reg.1].iter().all(|&v| ayni(v)) {
         return doc; // baz beden birebir aynı kalır
     }
     let hdr = doc.header.clone();
     let mm_modu = hdr.input_format == InputFormat::Mm;
 
     for (ei, el) in doc.elements.iter_mut().enumerate() {
-        // Hariç tutulan eleman cm olarak aynı kalır, yalnızca yoğunluğa uyarlanır
+        // Hariç tutulan eleman aynen kalır
         let haric = ayar.haric.get(ei).copied().unwrap_or(false);
         let yaka = ayar.yaka.get(ei).copied().unwrap_or(false);
         let (fx, fy) = match (haric, yaka) {
@@ -233,8 +218,8 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
             }
             // Dışa doğru giden çizgi artırma, içe doğru giden reglan (eksiltme)
             let disa = if side == LineSide::Left { -1.0 } else { 1.0 };
-            // [boy, en] için ayrı ayrı: düz/taban, artırma, reglan
-            let mut yuv: [[Yuvarla; 2]; 3] = Default::default();
+            // Tüm satırlar ortak toplanır: toplam boy ve toplam en orana tam uyar
+            let (mut yuv_boy, mut yuv_en) = (Yuvarla::default(), Yuvarla::default());
             let (mut asil_may, mut asil_mm) = (0i64, 0.0f64);
             for line in el.lines_mut(side).iter_mut() {
                 let yon = if mm_modu {
@@ -243,10 +228,10 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                     f64::from(line.stitches) * disa
                 };
                 let egik = if mm_modu { line.height_mm > 0.0 } else { line.rows > 0 };
-                let (tur, (lx, ly)) = match (govde && egik, yon) {
-                    (true, y) if y > 0.0 => (1, art),
-                    (true, y) if y < 0.0 => (2, reg),
-                    _ => (0, (fx, fy)),
+                let (lx, ly) = match (govde && egik, yon) {
+                    (true, y) if y > 0.0 => art,
+                    (true, y) if y < 0.0 => reg,
+                    _ => (fx, fy),
                 };
                 asil_may += i64::from(line.rows);
                 asil_mm += line.height_mm;
@@ -255,8 +240,8 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                     line.width_mm *= lx;
                     recalc_line_from_mm_for_side(line, &hdr, side);
                 } else {
-                    line.rows = yuv[tur][0].al(line.rows, ly * ky);
-                    line.stitches = yuv[tur][1].al(line.stitches, lx * kx);
+                    line.rows = yuv_boy.al(line.rows, ly);
+                    line.stitches = yuv_en.al(line.stitches, lx);
                     recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
                 }
             }
@@ -276,7 +261,7 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                     recalc_line_from_mm_for_side(line, &hdr, side);
                 }
             } else {
-                let hedef = (asil_may as f64 * fy * ky).round() as i64;
+                let hedef = (asil_may as f64 * fy).round() as i64;
                 let fark = hedef - lines.iter().map(|l| i64::from(l.rows)).sum::<i64>();
                 let duz = lines
                     .iter_mut()
@@ -292,8 +277,8 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
         for pts in [&mut el.left_points, &mut el.right_points] {
             for pt in pts.iter_mut() {
                 for o in pt.offsets.iter_mut() {
-                    o.x = (f64::from(o.x) * fx * kx).round() as i32;
-                    o.y = (f64::from(o.y) * fy * ky).round() as i32;
+                    o.x = (f64::from(o.x) * fx).round() as i32;
+                    o.y = (f64::from(o.y) * fy).round() as i32;
                 }
             }
         }
@@ -557,16 +542,6 @@ fn ust_panel(
             ui.vertical(|ui| {
                 ui.strong("Kalıp ayarları");
                 egui::Grid::new("kalip_ayar").num_columns(2).show(ui, |ui| {
-                    let (mut x, mut y) = s.ayar.yog.unwrap_or_else(|| kalip_yogunlugu(doc));
-                    ui.label("1 cm ilmek");
-                    let a = numeric(ui, &mut x, 0.1, (0.1, 50.0), "");
-                    ui.end_row();
-                    ui.label("1 cm may");
-                    let b = numeric(ui, &mut y, 0.1, (0.1, 50.0), "");
-                    ui.end_row();
-                    if a || b {
-                        s.ayar.yog = Some((x, y));
-                    }
                     for (etiket, deger) in [
                         ("Arası en %", &mut s.adim_en),
                         ("Arası boy %", &mut s.adim_boy),
@@ -580,9 +555,6 @@ fn ust_panel(
                 });
                 if ui.button("Arayı hepsine uygula").clicked() {
                     s.adimdan_doldur();
-                }
-                if ui.button("Yoğunluğu sıfırla").clicked() {
-                    s.ayar.yog = None;
                 }
             });
         });
@@ -913,7 +885,6 @@ pub fn show(ctx: &egui::Context, doc: &mut FormDocument, undo: &mut UndoStack) -
                 }
             }
             s.ayar.baz = s.secili;
-            s.ayar.yog = None; // yeni yoğunluk artık kalıbın kendisinde
             let sonraki = Iz::al(doc, &s.ayar);
             if s.izler.last().is_none_or(|p| !p[0].ayni(doc) && !p[1].ayni(doc)) {
                 s.izler.push([onceki, sonraki]);
