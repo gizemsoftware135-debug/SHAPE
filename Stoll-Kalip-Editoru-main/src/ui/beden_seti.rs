@@ -80,7 +80,7 @@ impl Default for Durum {
             adim_yaka_en: 3.0,
             adim_yaka_boy: 2.0,
             goster: [true; 6],
-            secili: 2,
+            secili: 1,
             hiza: Hiza::Alt,
             zoom: 1.0,
             kaydir: egui::Vec2::ZERO,
@@ -298,7 +298,7 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
         for i in 0..6 {
             let secili = s.secili == i;
             let ad = if s.ayar.baz == i {
-                format!("{} (baz)", ADLAR[i])
+                format!("{} (orijinal)", ADLAR[i])
             } else {
                 ADLAR[i].to_string()
             };
@@ -355,9 +355,12 @@ fn sol_panel(ui: &mut egui::Ui, s: &mut Durum, doc: &FormDocument, e: &mut Eylem
         }
         let serbest = s.ayar.baz != secili;
         if !serbest {
-            ui.label("Bu baz beden: orijinal kalıp.");
+            ui.label("Bu orijinal kalıp, değişmez.\nAyar için üstten XS, M, L… seçin.");
         }
-        ui.add_enabled_ui(serbest, |ui| {
+        ui.scope(|ui| {
+            if !serbest {
+                return;
+            }
             egui::Grid::new("secili_oranlar").num_columns(2).show(ui, |ui| {
                 let a = &mut s.ayar;
                 for (etiket, deger) in [
