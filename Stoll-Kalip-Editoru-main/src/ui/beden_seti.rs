@@ -261,6 +261,10 @@ fn yaz(beden: &FormDocument, yol: &Path) -> Result<(), String> {
     if let Some(ad) = yol.file_stem() {
         d.header.name = ad.to_string_lossy().into_owned();
     }
+    prepare_and_save_doc(&mut d, yol, false).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
     if let Some(hata) =
         stoll_kalip_editoru::doubling_addon::validate_document_doubling_divisibility(&d)
     {
