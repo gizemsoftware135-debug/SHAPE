@@ -1,10 +1,10 @@
-//! Beden Seti (XS … XXL): % oranıyla en/boy büyütme-küçültme ve üst üste canlı ön izleme.
+//! Beden Seti (XS … XXL): ayrı viewport'ta taşınabilir, kalıcı ve tek ekranda tüm panelleri gösteren form.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use egui::{vec2, Color32, Pos2, Sense, Stroke};
+use egui::{vec2, Color32, Pos2, Sense, Stroke, ViewportBuilder, ViewportId};
 
 use stoll_kalip_editoru::io::prepare_and_save_doc;
 use stoll_kalip_editoru::math::{
@@ -36,14 +36,6 @@ enum Hiza {
     Alt,
     Orta,
     Ust,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum FormSekme {
-    Gruplar,
-    Siralar,
-    Tablo,
-    Ayar,
 }
 
 #[derive(Clone, PartialEq)]
@@ -119,7 +111,6 @@ struct Durum {
     goster: [bool; 6],
     secili: usize,
     secili_eleman: usize,
-    sekme: FormSekme,
     hiza: Hiza,
     zoom: f32,
     kaydir: egui::Vec2,
@@ -129,6 +120,7 @@ struct Durum {
     isaretle: bool,
     grid_oto_guncelle: bool,
     asil: Option<Arc<FormDocument>>,
+    asil_geo: Option<(FormHeader, Vec<ShapeElement>, Arc<DocumentGeometry>)>,
     yazilan: Option<(FormHeader, Vec<ShapeElement>)>,
     uygulanan: Option<(Ayar, usize)>,
     kimlik: (Option<PathBuf>, String),
@@ -159,7 +151,6 @@ impl Default for Durum {
             goster: [false; 6],
             secili: 1,
             secili_eleman: 0,
-            sekme: FormSekme::Gruplar,
             hiza: Hiza::Alt,
             zoom: 1.0,
             kaydir: egui::Vec2::ZERO,
@@ -170,6 +161,7 @@ impl Default for Durum {
             grid_oto_guncelle: false,
             izler: Vec::new(),
             asil: None,
+            asil_geo: None,
             yazilan: None,
             uygulanan: None,
             kimlik: (None, String::new()),
@@ -233,6 +225,17 @@ impl Durum {
         }
         self.adimdan_doldur();
         self.onbellek = None;
+    }
+
+    fn asil_geometri(&mut self, asil: &FormDocument) -> Arc<DocumentGeometry> {
+        if let Some((h, el, g)) = &self.asil_geo {
+            if *h == asil.header && *el == asil.elements {
+                return g.clone();
+            }
+        }
+        let g = Arc::new(evaluate_document_geometry(asil));
+        self.asil_geo = Some((asil.header.clone(), asil.elements.clone(), g.clone()));
+        g
     }
 }
 
@@ -1067,11 +1070,11 @@ fn ust_gruplar_panel(ui: &mut egui::Ui, s: &mut Durum, doc: &FormDocument) {
             }
         });
 
-    if let Some((_, _, l)) = &s.onbellek {
-        let l = l.clone();
+    let onbellek_kopya = s.onbellek.as_ref().map(|(_, _, l)| l.clone());
+    if let Some(l) = onbellek_kopya {
         let cm = s.cm;
         let mm = doc.header.input_format == InputFormat::Mm;
-        let g0 = evaluate_document_geometry(doc);
+        let g0 = s.asil_geometri(doc);
         let eski = grid_olculeri(doc, &g0, s.secili_eleman, cm);
         let yeni = grid_olculeri(&l[secili].0, &l[secili].1, s.secili_eleman, cm);
         ui.horizontal_wrapped(|ui| {
@@ -1535,6 +1538,7 @@ pub fn show(
         s.yazilan = Some((doc.header.clone(), doc.elements.clone()));
         s.uygulanan = Some((s.ayar.clone(), s.secili));
         s.onbellek = None;
+        s.asil_geo = None;
     }
 
     let asil = s.asil.clone().unwrap_or_else(|| Arc::new(doc.clone()));
@@ -1559,144 +1563,153 @@ pub fn show(
         ctx.request_repaint();
     }
 
-    let fare_basili = ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
+    let vp_id = ViewportId::from_hash_of("beden_seti_penceresi");
+    let vp_builder = ViewportBuilder::default()
+        .with_title("Beden Seti (XS … XXL)")
+        .with_inner_size(vec2(1280.0, 820.0))
+        .with_min_inner_size(vec2(720.0, 480.0));
 
-    // Tek form içinde sağda sabit ön izleme, solda gruplu ve sıralı tüm bölümler
-    egui::SidePanel::right("beden_seti_onizleme_panel")
-        .resizable(true)
-        .default_width(440.0)
-        .min_width(300.0)
-        .show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, RENKLER[s.secili]);
-                ui.strong(format!("Kalıp Ön İzleme • {}", ADLAR[s.secili]));
+    let mut vp_fare_basili = false;
+    ctx.show_viewport_immediate(vp_id, vp_builder, |v_ctx, _class| {
+        if v_ctx.input(|i| i.viewport().close_requested()) {
+            acik = false;
+            return;
+        }
+        vp_fare_basili = v_ctx.input(|i| i.pointer.any_down()) || v_ctx.wants_keyboard_input();
+
+        egui::SidePanel::right("beden_seti_onizleme_panel")
+            .resizable(true)
+            .default_width(440.0)
+            .min_width(300.0)
+            .show(v_ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                    ui.painter().rect_filled(rect, 2.0, RENKLER[s.secili]);
+                    ui.strong(format!("Kalıp Ön İzleme • {}", ADLAR[s.secili]));
+                    ui.separator();
+                    ui.checkbox(&mut s.isaretle, "Ölçü işaretle");
+                    for i in 0..6 {
+                        let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
+                        ui.checkbox(&mut s.goster[i], ad);
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Hizala:");
+                    ui.selectable_value(&mut s.hiza, Hiza::Alt, "Alt");
+                    ui.selectable_value(&mut s.hiza, Hiza::Orta, "Orta");
+                    ui.selectable_value(&mut s.hiza, Hiza::Ust, "Üst");
+                    if ui.small_button("➕").clicked() {
+                        s.zoom = (s.zoom * 1.25).min(12.0);
+                    }
+                    if ui.small_button("➖").clicked() {
+                        s.zoom = (s.zoom / 1.25).max(0.2);
+                    }
+                    if ui.small_button("Sığdır").clicked() {
+                        s.zoom = 1.0;
+                        s.kaydir = egui::Vec2::ZERO;
+                    }
+                    ui.label(format!("%{:.0}", s.zoom * 100.0));
+                });
                 ui.separator();
-                ui.checkbox(&mut s.isaretle, "Ölçü işaretle");
-                for i in 0..6 {
-                    let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
-                    ui.checkbox(&mut s.goster[i], ad);
+                if onizleme(ui, s, &asil) {
+                    e.kaydet_secili = true;
                 }
             });
+
+        egui::CentralPanel::default().show(v_ctx, |ui| {
+            ui.horizontal(|ui| {
+                beden_secici(ui, s);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let ad = ADLAR[s.secili];
+                    if ui.small_button("✕ Kapat").clicked() {
+                        acik = false;
+                    }
+                    e.kaydet_hepsi |= eylem_butonu(
+                        ui,
+                        true,
+                        "🗂",
+                        "Tümünü kaydet",
+                        Color32::from_rgb(0xBF, 0x36, 0x0C),
+                        Color32::from_rgb(0xFB, 0xE9, 0xE7),
+                    );
+                    e.ac_hepsi |= eylem_butonu(
+                        ui,
+                        true,
+                        "⧉",
+                        "Tümü sekme",
+                        Color32::from_rgb(0x31, 0x1B, 0x92),
+                        Color32::from_rgb(0xED, 0xE7, 0xF6),
+                    );
+                    e.ac_secili |= eylem_butonu(
+                        ui,
+                        true,
+                        "⧉",
+                        &format!("{ad} sekme"),
+                        Color32::from_rgb(0x4A, 0x14, 0x8C),
+                        Color32::from_rgb(0xF3, 0xE5, 0xF5),
+                    );
+                    e.kaydet_secili |= eylem_butonu(
+                        ui,
+                        true,
+                        "💾",
+                        &format!("{ad} kaydet"),
+                        Color32::from_rgb(0x0D, 0x47, 0xA1),
+                        Color32::from_rgb(0xE3, 0xF2, 0xFD),
+                    );
+                    e.uygula |= eylem_butonu(
+                        ui,
+                        true,
+                        "✔",
+                        &format!("{ad} uygula"),
+                        Color32::from_rgb(0x1B, 0x5E, 0x20),
+                        Color32::from_rgb(0xE8, 0xF5, 0xE9),
+                    );
+                    e.ileri |= eylem_butonu(
+                        ui,
+                        ileri_var,
+                        "↷",
+                        "İleri",
+                        Color32::from_rgb(0x37, 0x47, 0x4F),
+                        Color32::from_rgb(0xF5, 0xF7, 0xF8),
+                    );
+                    e.geri |= eylem_butonu(
+                        ui,
+                        geri_var,
+                        "↶",
+                        "Geri",
+                        Color32::from_rgb(0x37, 0x47, 0x4F),
+                        Color32::from_rgb(0xF5, 0xF7, 0xF8),
+                    );
+                });
+            });
+
+            ui.add_space(3.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label("Hizala:");
-                ui.selectable_value(&mut s.hiza, Hiza::Alt, "Alt");
-                ui.selectable_value(&mut s.hiza, Hiza::Orta, "Orta");
-                ui.selectable_value(&mut s.hiza, Hiza::Ust, "Üst");
-                if ui.small_button("➕").clicked() {
-                    s.zoom = (s.zoom * 1.25).min(12.0);
+                ui.radio_value(&mut s.orgu_isareti, true, "Artırma + / Reglan −");
+                ui.radio_value(&mut s.orgu_isareti, false, "Sağa + / Sola −");
+                if !s.mesaj.is_empty() {
+                    ui.separator();
+                    ui.label(&s.mesaj);
                 }
-                if ui.small_button("➖").clicked() {
-                    s.zoom = (s.zoom / 1.25).max(0.2);
-                }
-                if ui.small_button("Sığdır").clicked() {
-                    s.zoom = 1.0;
-                    s.kaydir = egui::Vec2::ZERO;
-                }
-                ui.label(format!("%{:.0}", s.zoom * 100.0));
             });
             ui.separator();
-            if onizleme(ui, s, &asil) {
-                e.kaydet_secili = true;
-            }
-        });
 
-    egui::CentralPanel::default().show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            beden_secici(ui, s);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let ad = ADLAR[s.secili];
-                if ui.small_button("✕ Kapat").clicked() {
-                    acik = false;
-                }
-                e.kaydet_hepsi |= eylem_butonu(
-                    ui,
-                    true,
-                    "🗂",
-                    "Tümünü kaydet",
-                    Color32::from_rgb(0xBF, 0x36, 0x0C),
-                    Color32::from_rgb(0xFB, 0xE9, 0xE7),
-                );
-                e.ac_hepsi |= eylem_butonu(
-                    ui,
-                    true,
-                    "⧉",
-                    "Tümü sekme",
-                    Color32::from_rgb(0x31, 0x1B, 0x92),
-                    Color32::from_rgb(0xED, 0xE7, 0xF6),
-                );
-                e.ac_secili |= eylem_butonu(
-                    ui,
-                    true,
-                    "⧉",
-                    &format!("{ad} sekme"),
-                    Color32::from_rgb(0x4A, 0x14, 0x8C),
-                    Color32::from_rgb(0xF3, 0xE5, 0xF5),
-                );
-                e.kaydet_secili |= eylem_butonu(
-                    ui,
-                    true,
-                    "💾",
-                    &format!("{ad} kaydet"),
-                    Color32::from_rgb(0x0D, 0x47, 0xA1),
-                    Color32::from_rgb(0xE3, 0xF2, 0xFD),
-                );
-                e.uygula |= eylem_butonu(
-                    ui,
-                    true,
-                    "✔",
-                    &format!("{ad} uygula"),
-                    Color32::from_rgb(0x1B, 0x5E, 0x20),
-                    Color32::from_rgb(0xE8, 0xF5, 0xE9),
-                );
-                e.ileri |= eylem_butonu(
-                    ui,
-                    ileri_var,
-                    "↷",
-                    "İleri",
-                    Color32::from_rgb(0x37, 0x47, 0x4F),
-                    Color32::from_rgb(0xF5, 0xF7, 0xF8),
-                );
-                e.geri |= eylem_butonu(
-                    ui,
-                    geri_var,
-                    "↶",
-                    "Geri",
-                    Color32::from_rgb(0x37, 0x47, 0x4F),
-                    Color32::from_rgb(0xF5, 0xF7, 0xF8),
-                );
-            });
+            egui::ScrollArea::both()
+                .id_salt("beden_seti_form_icerik")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ust_ayar_panel(ui, s, &asil);
+                    ui.separator();
+                    ust_gruplar_panel(ui, s, &asil);
+                    ui.separator();
+                    sira_listesi(ui, s);
+                    ui.separator();
+                    olcu_tablosu(ui, s, &asil);
+                });
         });
-
-        ui.add_space(3.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut s.sekme, FormSekme::Gruplar, "Gruplar");
-            ui.selectable_value(&mut s.sekme, FormSekme::Siralar, "Sıralar");
-            ui.selectable_value(&mut s.sekme, FormSekme::Tablo, "Tablo");
-            ui.selectable_value(&mut s.sekme, FormSekme::Ayar, "Ayar & Yoğunluk");
-            ui.separator();
-            ui.radio_value(&mut s.orgu_isareti, true, "Artırma + / Reglan −");
-            ui.radio_value(&mut s.orgu_isareti, false, "Sağa + / Sola −");
-            if !s.mesaj.is_empty() {
-                ui.separator();
-                ui.label(&s.mesaj);
-            }
-        });
-        ui.separator();
-
-        egui::ScrollArea::both()
-            .id_salt("beden_seti_form_icerik")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ust_ayar_panel(ui, s, &asil);
-                ui.separator();
-                ust_gruplar_panel(ui, s, &asil);
-                ui.separator();
-                sira_listesi(ui, s);
-                ui.separator();
-                olcu_tablosu(ui, s, &asil);
-            });
     });
+
+    let fare_basili = vp_fare_basili || ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
 
     if s.grid_oto_guncelle && (!onceki_oto || s.onbellek.is_none()) {
         s.onbellek = None;
@@ -1825,6 +1838,7 @@ pub fn show(
             }
             s.oturum = fare_basili;
             s.yazilan = Some((doc.header.clone(), doc.elements.clone()));
+            s.asil_geo = None;
             s.mesaj = format!("{} bedeni ana tabloya işlendi.", ADLAR[s.secili]);
             ctx.request_repaint();
         }
@@ -1841,12 +1855,14 @@ pub fn show(
         doc.dirty = true;
         s.yazilan = Some((doc.header.clone(), doc.elements.clone()));
         s.onbellek = None;
+        s.asil_geo = None;
         s.mesaj = "Geri alındı.".to_string();
         ctx.request_repaint();
     } else if ileri && undo.redo(doc) {
         doc.dirty = true;
         s.yazilan = Some((doc.header.clone(), doc.elements.clone()));
         s.onbellek = None;
+        s.asil_geo = None;
         s.mesaj = "İleri alındı.".to_string();
         ctx.request_repaint();
     }
@@ -2025,7 +2041,8 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
             sekiller.push((i, cizgiler, x0, y0, x1, y1));
         }
     }
-    let asil_cizgiler = cizgi_noktalari(&evaluate_document_geometry(asil));
+    let asil_geo = s.asil_geometri(asil);
+    let asil_cizgiler = cizgi_noktalari(&asil_geo);
     let (ax0, ay0, ax1, ay1) = sinirlar(&asil_cizgiler);
     let gen = sekiller
         .iter()
