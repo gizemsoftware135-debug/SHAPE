@@ -1144,146 +1144,154 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
     let secili_eleman = s.secili_eleman;
     let satirlar = &mut s.ayar.satirlar;
     let elemanlar = &mut s.ayar.elemanlar;
-    for (ei, (el, el_ayar)) in d.elements.iter().zip(elemanlar.iter_mut()).enumerate() {
-        egui::CollapsingHeader::new(&el_ayar.ad)
-            .id_salt(("satir_el", ei))
-            .default_open(ei == secili_eleman)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut el_ayar.ayri, "Sol / Sağ ayrı");
-                    if ei > 0 {
-                        ui.label(if mm { "Kaydır mm:" } else { "Kaydır ilmek:" });
-                        ui.add_enabled_ui(acik, |ui| {
-                            numeric(
-                                ui,
-                                &mut el_ayar.kaydir_x[beden],
-                                1.0,
-                                (-2000.0, 2000.0),
-                                "",
-                            );
-                        });
-                    }
-                });
-                for (taraf, side) in [LineSide::Left, LineSide::Right].into_iter().enumerate() {
-                    if taraf == 1 && el.mirrored {
-                        continue;
-                    }
-                    let isaret = f64::from(orgu_isareti(side, el));
-                    egui::Grid::new(("satir_grid", ei, taraf))
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for b in [
-                                if taraf == 0 { "Sol" } else { "Sağ" },
-                                if mm { "Boy mm" } else { "Boy" },
-                                if mm { "En mm" } else { "En" },
-                                "Kad.Y",
-                                "Kad.X",
-                                "Faktör",
-                                "Gen.",
-                                "Sön.",
-                                "Fonksiyon",
-                                "Grup",
-                                "Not",
-                            ] {
-                                ui.strong(b);
-                            }
-                            ui.end_row();
-                            for (li, line) in el.lines(side).iter().enumerate() {
-                                if filtre != 0 && satir_turu(line, side) != filtre {
-                                    continue;
-                                }
-                                let taban = el.is_base_line_row(side, li);
-                                let kapanis = closing_line_index(el, side) == Some(li);
-                                let serbest = !kapanis;
-                                let kademeli = serbest && !line.is_curve();
-                                let anahtar = (ei, taraf as u8, li);
-                                let mut a = satirlar.get(&anahtar).cloned().unwrap_or_default();
-                                let onceki = a.clone();
-                                let hucre = |ui: &mut egui::Ui,
-                                             deger: f64,
-                                             fark: &mut f64,
-                                             izin: bool| {
-                                    let mut yeni = deger;
-                                    ui.add_enabled(
-                                        acik && izin,
-                                        egui::DragValue::new(&mut yeni)
-                                            .speed(0.2)
-                                            .max_decimals(1),
+    egui::ScrollArea::horizontal()
+        .id_salt("satir_ayari_yatay_scroll")
+        .show(ui, |ui| {
+            for (ei, (el, el_ayar)) in d.elements.iter().zip(elemanlar.iter_mut()).enumerate() {
+                egui::CollapsingHeader::new(&el_ayar.ad)
+                    .id_salt(("satir_el", ei))
+                    .default_open(ei == secili_eleman)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut el_ayar.ayri, "Sol / Sağ ayrı");
+                            if ei > 0 {
+                                ui.label(if mm { "Kaydır mm:" } else { "Kaydır ilmek:" });
+                                ui.add_enabled_ui(acik, |ui| {
+                                    numeric(
+                                        ui,
+                                        &mut el_ayar.kaydir_x[beden],
+                                        1.0,
+                                        (-2000.0, 2000.0),
+                                        "",
                                     );
-                                    if yeni != deger {
-                                        *fark += yeni - deger;
+                                });
+                            }
+                        });
+                        for (taraf, side) in
+                            [LineSide::Left, LineSide::Right].into_iter().enumerate()
+                        {
+                            if taraf == 1 && el.mirrored {
+                                continue;
+                            }
+                            let isaret = f64::from(orgu_isareti(side, el));
+                            egui::Grid::new(("satir_grid", ei, taraf))
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    for b in [
+                                        if taraf == 0 { "Sol" } else { "Sağ" },
+                                        if mm { "Boy mm" } else { "Boy" },
+                                        if mm { "En mm" } else { "En" },
+                                        "Kad.Y",
+                                        "Kad.X",
+                                        "Faktör",
+                                        "Gen.",
+                                        "Sön.",
+                                        "Fonksiyon",
+                                        "Grup",
+                                        "Not",
+                                    ] {
+                                        ui.strong(b);
                                     }
-                                };
-                                let (boy, en) = if mm {
-                                    (line.height_mm, line.width_mm)
-                                } else {
-                                    (f64::from(line.rows), f64::from(line.stitches))
-                                };
-                                ui.label(line.index.to_string());
-                                hucre(ui, boy, &mut a.boy[beden], serbest && !taban);
-                                let mut en_fark = 0.0;
-                                hucre(ui, en * isaret, &mut en_fark, serbest);
-                                a.en[beden] += en_fark * isaret;
-                                hucre(
-                                    ui,
-                                    f64::from(line.step_y),
-                                    &mut a.kademe_y[beden],
-                                    kademeli && !taban,
-                                );
-                                let mut x_fark = 0.0;
-                                hucre(
-                                    ui,
-                                    f64::from(line.step_x) * isaret,
-                                    &mut x_fark,
-                                    kademeli && !taban,
-                                );
-                                a.kademe_x[beden] += x_fark * isaret;
-                                hucre(
-                                    ui,
-                                    f64::from(line.step_factor),
-                                    &mut a.faktor[beden],
-                                    kademeli && !taban,
-                                );
-                                let (dar, son) = genislikler(line);
-                                for (v, fark) in [
-                                    (dar, &mut a.genislik[beden]),
-                                    (son, &mut a.sondurme[beden]),
-                                ] {
-                                    match v {
-                                        Some(v) if !taban => hucre(ui, f64::from(v), fark, true),
-                                        _ => {
-                                            ui.label("—");
+                                    ui.end_row();
+                                    for (li, line) in el.lines(side).iter().enumerate() {
+                                        if filtre != 0 && satir_turu(line, side) != filtre {
+                                            continue;
+                                        }
+                                        let taban = el.is_base_line_row(side, li);
+                                        let kapanis = closing_line_index(el, side) == Some(li);
+                                        let serbest = !kapanis;
+                                        let kademeli = serbest && !line.is_curve();
+                                        let anahtar = (ei, taraf as u8, li);
+                                        let mut a = satirlar.get(&anahtar).cloned().unwrap_or_default();
+                                        let onceki = a.clone();
+                                        let hucre = |ui: &mut egui::Ui,
+                                                     deger: f64,
+                                                     fark: &mut f64,
+                                                     izin: bool| {
+                                            let mut yeni = deger;
+                                            ui.add_enabled(
+                                                acik && izin,
+                                                egui::DragValue::new(&mut yeni)
+                                                    .speed(0.2)
+                                                    .max_decimals(1),
+                                            );
+                                            if yeni != deger {
+                                                *fark += yeni - deger;
+                                            }
+                                        };
+                                        let (boy, en) = if mm {
+                                            (line.height_mm, line.width_mm)
+                                        } else {
+                                            (f64::from(line.rows), f64::from(line.stitches))
+                                        };
+                                        ui.label(line.index.to_string());
+                                        hucre(ui, boy, &mut a.boy[beden], serbest && !taban);
+                                        let mut en_fark = 0.0;
+                                        hucre(ui, en * isaret, &mut en_fark, serbest);
+                                        a.en[beden] += en_fark * isaret;
+                                        hucre(
+                                            ui,
+                                            f64::from(line.step_y),
+                                            &mut a.kademe_y[beden],
+                                            kademeli && !taban,
+                                        );
+                                        let mut x_fark = 0.0;
+                                        hucre(
+                                            ui,
+                                            f64::from(line.step_x) * isaret,
+                                            &mut x_fark,
+                                            kademeli && !taban,
+                                        );
+                                        a.kademe_x[beden] += x_fark * isaret;
+                                        hucre(
+                                            ui,
+                                            f64::from(line.step_factor),
+                                            &mut a.faktor[beden],
+                                            kademeli && !taban,
+                                        );
+                                        let (dar, son) = genislikler(line);
+                                        for (v, fark) in [
+                                            (dar, &mut a.genislik[beden]),
+                                            (son, &mut a.sondurme[beden]),
+                                        ] {
+                                            match v {
+                                                Some(v) if !taban => {
+                                                    hucre(ui, f64::from(v), fark, true)
+                                                }
+                                                _ => {
+                                                    ui.label("—");
+                                                }
+                                            }
+                                        }
+                                        fonksiyon_secimi(
+                                            ui,
+                                            (ei, taraf, li),
+                                            line.function,
+                                            &mut a.fonksiyon[beden],
+                                            acik && !taban,
+                                        );
+                                        hucre(ui, f64::from(line.group), &mut a.grup[beden], true);
+                                        let mut yorum = line.comment.clone();
+                                        if ui
+                                            .add_enabled(
+                                                acik,
+                                                egui::TextEdit::singleline(&mut yorum)
+                                                    .desired_width(72.0),
+                                            )
+                                            .changed()
+                                        {
+                                            a.yorum[beden] = Some(yorum);
+                                        }
+                                        ui.end_row();
+                                        if a != onceki {
+                                            satirlar.insert(anahtar, a);
                                         }
                                     }
-                                }
-                                fonksiyon_secimi(
-                                    ui,
-                                    (ei, taraf, li),
-                                    line.function,
-                                    &mut a.fonksiyon[beden],
-                                    acik && !taban,
-                                );
-                                hucre(ui, f64::from(line.group), &mut a.grup[beden], true);
-                                let mut yorum = line.comment.clone();
-                                if ui
-                                    .add_enabled(
-                                        acik,
-                                        egui::TextEdit::singleline(&mut yorum)
-                                            .desired_width(72.0),
-                                    )
-                                    .changed()
-                                {
-                                    a.yorum[beden] = Some(yorum);
-                                }
-                                ui.end_row();
-                                if a != onceki {
-                                    satirlar.insert(anahtar, a);
-                                }
-                            }
-                        });
-                }
-            });
-    }
+                                });
+                        }
+                    });
+            }
+        });
 }
 
 fn sira_listesi(ui: &mut egui::Ui, s: &mut Durum) {
@@ -1299,12 +1307,15 @@ fn sira_listesi(ui: &mut egui::Ui, s: &mut Durum) {
     let satirlar = &mut s.ayar.satirlar;
     let elemanlar = &mut s.ayar.elemanlar;
 
-    let kart_gen = 320.0_f32;
-    let sutun = ((ui.available_width() / (kart_gen + 8.0)).floor() as usize).max(1);
+    let bosluk = 8.0_f32;
+    let kullanilabilir = ui.available_width().max(300.0);
+    let sutun = ((kullanilabilir / 328.0).floor() as usize).clamp(1, d.elements.len().max(1));
+    let kart_gen = ((kullanilabilir - bosluk * (sutun.saturating_sub(1) as f32)) / sutun as f32)
+        .max(260.0);
 
     egui::Grid::new("sira_eleman_grid")
         .num_columns(sutun)
-        .spacing(vec2(8.0, 8.0))
+        .spacing(vec2(bosluk, bosluk))
         .show(ui, |ui| {
             for (ei, (el, el_ayar)) in d.elements.iter().zip(elemanlar.iter_mut()).enumerate() {
                 if ei > 0 && ei % sutun == 0 {
@@ -1313,7 +1324,8 @@ fn sira_listesi(ui: &mut egui::Ui, s: &mut Durum) {
                 egui::Frame::group(ui.style())
                     .corner_radius(6.0)
                     .show(ui, |ui| {
-                        ui.set_width(kart_gen);
+                        ui.set_min_width(kart_gen);
+                        ui.set_max_width(kart_gen);
                         egui::CollapsingHeader::new(&el_ayar.ad)
                             .id_salt(("sira_eleman", ei))
                             .default_open(ei == secili_eleman)
@@ -1566,8 +1578,8 @@ pub fn show(
     let vp_id = ViewportId::from_hash_of("beden_seti_penceresi");
     let vp_builder = ViewportBuilder::default()
         .with_title("Beden Seti (XS … XXL)")
-        .with_inner_size(vec2(1280.0, 820.0))
-        .with_min_inner_size(vec2(720.0, 480.0));
+        .with_inner_size(vec2(1380.0, 840.0))
+        .with_min_inner_size(vec2(760.0, 480.0));
 
     let mut vp_fare_basili = false;
     ctx.show_viewport_immediate(vp_id, vp_builder, |v_ctx, _class| {
@@ -1579,7 +1591,7 @@ pub fn show(
 
         egui::SidePanel::right("beden_seti_onizleme_panel")
             .resizable(true)
-            .default_width(440.0)
+            .default_width(420.0)
             .min_width(300.0)
             .show(v_ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1709,7 +1721,8 @@ pub fn show(
         });
     });
 
-    let fare_basili = vp_fare_basili || ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
+    let fare_basili =
+        vp_fare_basili || ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
 
     if s.grid_oto_guncelle && (!onceki_oto || s.onbellek.is_none()) {
         s.onbellek = None;
@@ -1945,50 +1958,68 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) {
             }
         }
     }
-    ui.strong("Tüm bedenler (seçili eleman)");
     let mm = asil.header.input_format == InputFormat::Mm;
-    egui::Grid::new("tum_bedenler").striped(true).show(ui, |ui| {
-        for b in ["Beden", "Sol boy", "Sol en", "Sağ boy", "Sağ en", "Toplam"] {
-            ui.strong(b);
-        }
-        ui.end_row();
-        for (i, (d, g)) in liste.iter().enumerate() {
-            let (sol, sag, toplam_gen) = grid_olculeri(d, g, s.secili_eleman, s.cm);
-            ui.label(egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong());
-            for v in [sol[0], sol[2], sag[0], sag[2], toplam_gen] {
-                ui.label(yaz_sayi(v, s.cm, mm));
+    let yan_yana = ui.available_width() >= 680.0;
+
+    let tum_bedenler_ciz = |ui: &mut egui::Ui| {
+        ui.strong("Tüm bedenler (seçili eleman)");
+        egui::Grid::new("tum_bedenler").striped(true).show(ui, |ui| {
+            for b in ["Beden", "Sol boy", "Sol en", "Sağ boy", "Sağ en", "Toplam"] {
+                ui.strong(b);
             }
             ui.end_row();
-        }
-    });
-    ui.add_space(6.0);
-    ui.strong("Toplamlar (yaka hariç)");
-    egui::Grid::new("olcu_toplam").striped(true).show(ui, |ui| {
-        for b in ["Bölüm", "Taraf", "May", "Boy cm", "İlmek", "En cm"] {
-            ui.strong(b);
-        }
-        ui.end_row();
-        for (tur, taraflar) in toplam.iter().enumerate() {
-            for (ti, &(m1, m2, i1, i2)) in taraflar.iter().enumerate() {
-                ui.label(TURLER[tur]);
-                ui.label(["Sol", "Sağ"][ti]);
-                fark(ui, m1.to_string(), m2.to_string());
-                fark(
-                    ui,
-                    format!("{:.1}", cm_ceviri(m1, ey)),
-                    format!("{:.1}", cm_ceviri(m2, yy)),
-                );
-                fark(ui, i1.to_string(), i2.to_string());
-                fark(
-                    ui,
-                    format!("{:.1}", cm_ceviri(i1, ex)),
-                    format!("{:.1}", cm_ceviri(i2, yx)),
-                );
+            for (i, (d, g)) in liste.iter().enumerate() {
+                let (sol, sag, toplam_gen) = grid_olculeri(d, g, s.secili_eleman, s.cm);
+                ui.label(egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong());
+                for v in [sol[0], sol[2], sag[0], sag[2], toplam_gen] {
+                    ui.label(yaz_sayi(v, s.cm, mm));
+                }
                 ui.end_row();
             }
-        }
-    });
-    ui.add_space(6.0);
+        });
+    };
+
+    let toplamlar_ciz = |ui: &mut egui::Ui| {
+        ui.strong("Toplamlar (yaka hariç)");
+        egui::Grid::new("olcu_toplam").striped(true).show(ui, |ui| {
+            for b in ["Bölüm", "Taraf", "May", "Boy cm", "İlmek", "En cm"] {
+                ui.strong(b);
+            }
+            ui.end_row();
+            for (tur, taraflar) in toplam.iter().enumerate() {
+                for (ti, &(m1, m2, i1, i2)) in taraflar.iter().enumerate() {
+                    ui.label(TURLER[tur]);
+                    ui.label(["Sol", "Sağ"][ti]);
+                    fark(ui, m1.to_string(), m2.to_string());
+                    fark(
+                        ui,
+                        format!("{:.1}", cm_ceviri(m1, ey)),
+                        format!("{:.1}", cm_ceviri(m2, yy)),
+                    );
+                    fark(ui, i1.to_string(), i2.to_string());
+                    fark(
+                        ui,
+                        format!("{:.1}", cm_ceviri(i1, ex)),
+                        format!("{:.1}", cm_ceviri(i2, yx)),
+                    );
+                    ui.end_row();
+                }
+            }
+        });
+    };
+
+    if yan_yana {
+        ui.columns(2, |cols| {
+            tum_bedenler_ciz(&mut cols[0]);
+            toplamlar_ciz(&mut cols[1]);
+        });
+    } else {
+        tum_bedenler_ciz(ui);
+        ui.add_space(6.0);
+        toplamlar_ciz(ui);
+    }
+
+    ui.add_space(8.0);
     satir_ayari(ui, s);
 }
 
