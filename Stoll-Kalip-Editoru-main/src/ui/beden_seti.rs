@@ -1,6 +1,6 @@
 //! Beden Seti (XS … XXL): % oranıyla en/boy büyütme-küçültme ve üst üste canlı ön izleme.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -119,6 +119,7 @@ struct Durum {
     goster: [bool; 6],
     secili: usize,
     secili_eleman: usize,
+    secili_grup: usize,
     hiza: Hiza,
     zoom: f32,
     kaydir: egui::Vec2,
@@ -172,6 +173,7 @@ impl Default for Durum {
             goster: [false; 6],
             secili: 1,
             secili_eleman: 0,
+            secili_grup: 0,
             hiza: Hiza::Alt,
             zoom: 1.0,
             kaydir: egui::Vec2::ZERO,
@@ -249,6 +251,21 @@ impl Durum {
         if self.grid_oto_guncelle {
             self.onbellek = None;
         }
+    }
+}
+
+fn eleman_grup_adi(el: &ShapeElement, ayar: &ElemanAyar) -> String {
+    if ayar.haric {
+        return "Hariç Tutulanlar".to_string();
+    }
+    if ayar.yaka {
+        return "Yaka / Kol Oyuğu".to_string();
+    }
+    let tur = element_art_label_tr(el.art_tag_id);
+    if tur.trim().is_empty() {
+        "Diğer".to_string()
+    } else {
+        tur.to_string()
     }
 }
 
@@ -387,7 +404,6 @@ fn satir_turu(line: &LineSegment, side: LineSide) -> usize {
 }
 
 /// Eğri adımlarının toplamını `fark` kadar değiştirir; dağıtılabilen miktarı döndürür.
-/// Tekrarlı adım gerekirse ikiye bölünür. Gruplu adımlara dokunulmaz.
 fn egri_dagit(adimlar: &mut Vec<CurveStep>, fark: i32, boy: bool, yon: i32) -> i32 {
     let art = fark.signum();
     let mut kalan = fark.abs();
@@ -531,7 +547,6 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
         if a.grup[beden] != 0.0 {
             line.group = (line.group + a.grup[beden].round() as i32).clamp(0, 99);
         }
-        // Elle seçilen fonksiyon, otomatik algılamadan sonra uygulanır
         if let Some(f) = a.fonksiyon[beden].filter(|_| !taban) {
             line.function = f;
             line.user_set_function = true;
@@ -632,7 +647,6 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                 1.0 + el_ayar.boy[beden] / 100.0,
             )
         };
-        // Artırma ve reglan, eleman en/boy yüzdesinden bağımsızdır
         let art = (
             1.0 + el_ayar.art_en[beden] / 100.0,
             1.0 + el_ayar.art_boy[beden] / 100.0,
@@ -650,7 +664,6 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
             } else {
                 (kay.round(), kay.round() * ilmek_mm)
             };
-            // Oran ölçeklemesi aşağıda bu değerleri çarpacağı için önceden bölünür
             let bol = ana_fx.max(0.01);
             el.offset_x_mm += mm / bol;
             el.offset_x_mm_base += mm / bol;
@@ -704,7 +717,6 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                 let (tur, (lx, ly)) = match (govde && egik, yon) {
                     (true, y) if y > 0.0 => (1, art),
                     (true, y) if y < 0.0 => (2, reg),
-                    // Eleman eni yalnız taban satırını, eleman boyu yalnız düz boyları değiştirir
                     _ if taban[li] => (0, (fx, 1.0)),
                     _ if egik && yon == 0.0 => (0, (1.0, fy)),
                     _ => (0, (1.0, 1.0)),
@@ -768,7 +780,7 @@ fn kok_ad(d: &FormDocument) -> String {
         .unwrap_or_else(|| "Kalip".to_string());
     ham.chars()
         .map(|c| {
-            if matches!(c, '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c as u32 == 92 {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
                 '_'
             } else {
                 c
@@ -1010,7 +1022,6 @@ fn numeric(
     *deger != onceki
 }
 
-/// Satırın fonksiyonunu yalnız seçili beden için değiştirir.
 fn fonksiyon_secimi(
     ui: &mut egui::Ui,
     kimlik: (usize, usize, usize),
@@ -1030,7 +1041,6 @@ fn fonksiyon_secimi(
             .selected_text(ad(mevcut))
             .width(120.0)
             .show_ui(ui, |ui| {
-                // Reglan M, Temel ve Bağlantı ek veri istediği için listede yok
                 for f in [
                     LineFunction::None,
                     LineFunction::Narrowing,
@@ -1047,7 +1057,6 @@ fn fonksiyon_secimi(
     });
 }
 
-/// Bütün elemanların seçili bedendeki bütün sol/sağ satırlarını sütun sütun ayarlar.
 fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
     let beden = s.secili;
     let acik = s.ayar.baz != beden || beden == 1;
@@ -1188,7 +1197,6 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                         };
                                         ui.label(line.index.to_string());
                                         hucre(ui, boy, &mut a.boy[beden], serbest && !taban);
-                                        // En ve Kademe X ana tablodaki işaret kuralıyla gösterilir
                                         let mut en_fark = 0.0;
                                         hucre(ui, en * isaret, &mut en_fark, serbest);
                                         a.en[beden] += en_fark * isaret;
@@ -1380,9 +1388,29 @@ fn ust_panel(
 ) {
     let secili = s.secili;
     let ad = ADLAR[secili];
-    // S bedeni kilit durumundan bağımsız olarak her zaman ayarlanabilir
     let serbest = s.ayar.baz != secili || secili == 1;
     const ORAN: (f64, f64) = (-60.0, 100.0);
+
+    let mut gruplar: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, el_ayar) in s.ayar.elemanlar.iter().enumerate() {
+        let grup_adi = doc
+            .elements
+            .get(idx)
+            .map(|el| eleman_grup_adi(el, el_ayar))
+            .unwrap_or_else(|| "Diğer".to_string());
+        gruplar.entry(grup_adi).or_default().push(idx);
+    }
+    let grup_isimleri: Vec<String> = gruplar.keys().cloned().collect();
+    if s.secili_grup >= grup_isimleri.len() {
+        s.secili_grup = 0;
+    }
+    let aktif_grup_adi = grup_isimleri
+        .get(s.secili_grup)
+        .cloned()
+        .unwrap_or_default();
+    let aktif_grup_elemanlar = gruplar.get(&aktif_grup_adi).cloned().unwrap_or_default();
+    let secili_grup_set: BTreeSet<usize> = aktif_grup_elemanlar.iter().copied().collect();
+
     ui.group(|ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -1400,11 +1428,29 @@ fn ust_panel(
                 }
             });
         });
+        ui.horizontal_wrapped(|ui| {
+            for (gi, g_ad) in grup_isimleri.iter().enumerate() {
+                let adet = gruplar.get(g_ad).map_or(0, Vec::len);
+                let etiket = format!("{g_ad} ({adet})");
+                if ui.selectable_label(s.secili_grup == gi, etiket).clicked() {
+                    s.secili_grup = gi;
+                    if let Some(&ilk) = gruplar.get(g_ad).and_then(|v| v.first()) {
+                        if !secili_grup_set.contains(&s.secili_eleman) {
+                            s.secili_eleman = ilk;
+                        }
+                    }
+                }
+            }
+        });
+        ui.separator();
         egui::ScrollArea::vertical()
-            .id_salt("beden_eleman_listesi")
+            .id_salt(("beden_eleman_listesi", &aktif_grup_adi))
             .max_height(130.0)
             .show(ui, |ui| {
-                for (i, el_ayar) in s.ayar.elemanlar.iter_mut().enumerate() {
+                for &i in &aktif_grup_elemanlar {
+                    let Some(el_ayar) = s.ayar.elemanlar.get_mut(i) else {
+                        continue;
+                    };
                     let aktif = s.secili_eleman == i;
                     ui.horizontal(|ui| {
                         let yazi = egui::RichText::new(&el_ayar.ad).strong().color(if aktif {
@@ -1412,7 +1458,11 @@ fn ust_panel(
                         } else {
                             Color32::from_gray(40)
                         });
-                        if ui.selectable_label(aktif, yazi).clicked() {
+                        let resp = ui.selectable_label(aktif, yazi);
+                        if aktif {
+                            resp.scroll_to_me(Some(egui::Align::Center));
+                        }
+                        if resp.clicked() {
                             s.secili_eleman = i;
                         }
                         let mut dahil = !el_ayar.haric;
@@ -1703,7 +1753,6 @@ pub fn show(
     let s = &mut *s;
     let kimlik = (doc.file_path.clone(), doc.header.name.clone());
     if s.asil.is_some() && s.kimlik != kimlik {
-        // Başka bir kalıp açıldı: eski ayarlar taşınmaz
         *s = Durum::default();
     }
     s.kimlik = kimlik;
@@ -1746,11 +1795,9 @@ pub fn show(
         .is_some_and(|(h, el)| *h != doc.header || *el != doc.elements);
     if s.asil.is_none() || distan_degisti {
         if let Some(iz) = s.izler.iter().flatten().rev().find(|iz| iz.ayni(doc)) {
-            // Geri al / ileri al: o halin ayarlarına dön
             s.ayar = iz.ayar.clone();
             s.asil = Some(iz.asil.clone());
         } else {
-            // Ana tabloda elle düzenleme: bu hal, seçili bedenin orijinali olur
             if distan_degisti {
                 let b = s.secili;
                 yeniden_bazla(&mut s.ayar, b);
@@ -1902,8 +1949,8 @@ pub fn show(
         ileri,
         ac_secili,
         ac_hepsi,
-        kaydet_secili,
-        kaydet_hepsi,
+        kaydet_secili: talep_secili,
+        kaydet_hepsi: talep_hepsi,
     } = e;
     let (mut simdi_secili, mut simdi_hepsi) = (false, false);
     match s.bekleyen {
@@ -1913,15 +1960,13 @@ pub fn show(
             simdi_hepsi = hepsi;
         }
         Some((n, hepsi)) => s.bekleyen = Some((n - 1, hepsi)),
-        None if kaydet_secili || kaydet_hepsi => s.bekleyen = Some((2, kaydet_hepsi)),
+        None if talep_secili || talep_hepsi => s.bekleyen = Some((2, talep_hepsi)),
         None => {}
     }
     if s.bekleyen.is_some() || simdi_secili || simdi_hepsi {
         ctx.request_repaint();
     }
-    let (kaydet_secili, kaydet_hepsi) = (simdi_secili, simdi_hepsi);
     if let Some((_, onbellek_ayar, liste)) = &s.onbellek {
-        // Bu karede ayar değiştiyse liste eskidir; yazma bir sonraki kareye kalır
         let taze = *onbellek_ayar == s.ayar;
         if !taze {
             ctx.request_repaint();
@@ -1940,7 +1985,7 @@ pub fn show(
         if ac_hepsi {
             yeni_belgeler.extend((0..6).map(hazirla));
         }
-        if kaydet_secili {
+        if simdi_secili {
             let i = s.secili;
             let d = &liste[i].0;
             let uz = uzanti(d);
@@ -1958,7 +2003,7 @@ pub fn show(
                 };
             }
         }
-        if kaydet_hepsi {
+        if simdi_hepsi {
             let _ust = stoll_kalip_editoru::catalog::suspend_topmost_for_native_dialog();
             let mut pencere = rfd::FileDialog::new().set_title("Bedenlerin kaydedileceği klasör");
             if let Some(k) = doc.file_path.as_deref().and_then(Path::parent) {
@@ -1981,7 +2026,6 @@ pub fn show(
                 }
             }
         }
-        // Sürükleme sırasında liste bir kare eski kalır: güncel halini yeniden hesapla
         let hedef = if taze {
             liste[s.secili].0.clone()
         } else {
@@ -1992,7 +2036,6 @@ pub fn show(
             .uygulanan
             .as_ref()
             .is_none_or(|(a, b)| *a != s.ayar || *b != s.secili);
-        // Grid oto: değer değiştikçe ana Sol/Sağ çizgiler tablosuna hemen yazılır
         let canli = s.grid_oto_guncelle && degisti && !geri && !ileri;
         if (uygula || canli) && farkli {
             let onceki_ayar = s
@@ -2031,13 +2074,11 @@ pub fn show(
     }
     if geri && undo.undo(doc) {
         doc.dirty = true;
-        // Sonraki karede izlerden ayar ve orijinal geri yüklenir
         s.onbellek = None;
         s.mesaj = "Geri alındı.".to_string();
         ctx.request_repaint();
     } else if ileri && undo.redo(doc) {
         doc.dirty = true;
-        // Sonraki karede izlerden ayar ve orijinal geri yüklenir
         s.onbellek = None;
         s.mesaj = "İleri alındı.".to_string();
         ctx.request_repaint();
@@ -2230,8 +2271,8 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
                                         );
                                         fark(
                                             ui,
-                                            format!("{:.2}", a.width_mm / 10.0 * k + 0.0),
-                                            format!("{:.2}", b.width_mm / 10.0 * k + 0.0),
+                                            format!("{:.2}", a.width_mm / 10.0 * k),
+                                            format!("{:.2}", b.width_mm / 10.0 * k),
                                         );
                                         ui.end_row();
                                     }
@@ -2353,10 +2394,13 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
         let kirmizi = Color32::from_rgb(0xD5, 0x00, 0x00);
         let mut dolu: Vec<egui::Rect> = Vec::new();
         let (yeni_doc, yeni_geo) = (&liste[s.secili].0, &liste[s.secili].1);
-        let asil_doc = asil;
-        let mm = asil_doc.header.input_format == InputFormat::Mm;
-        let belgeler = asil_doc.elements.iter().zip(&yeni_doc.elements);
-        for ((d1, d2), eg) in belgeler.zip(&yeni_geo.elements) {
+        let mm = asil.header.input_format == InputFormat::Mm;
+        for ((d1, d2), eg) in asil
+            .elements
+            .iter()
+            .zip(&yeni_doc.elements)
+            .zip(&yeni_geo.elements)
+        {
             for side in [LineSide::Left, LineSide::Right] {
                 let segs = if side == LineSide::Left {
                     &eg.left_segments
