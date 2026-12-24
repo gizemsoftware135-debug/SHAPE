@@ -1821,7 +1821,7 @@ pub fn show(
     }
 
     let pencere = egui::ViewportBuilder::default()
-        .with_title("Beden Seti")
+        .with_title("Beden Setiv2")
         .with_inner_size([1000.0, 600.0])
         .with_min_inner_size([640.0, 360.0])
         .with_window_level(if s.bekleyen.is_some() || s.arkada {
