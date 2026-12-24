@@ -1032,6 +1032,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
     let Some((_, _, liste)) = &s.onbellek else {
         return;
     };
+    let liste = liste.clone();
     let d = &liste[beden].0;
     let mm = d.header.input_format == InputFormat::Mm;
     let filtre = &mut s.filtre;
@@ -1229,6 +1230,7 @@ fn sira_listesi(ui: &mut egui::Ui, s: &mut Durum) {
     let Some((_, _, liste)) = &s.onbellek else {
         return;
     };
+    let liste = liste.clone();
     let d = &liste[beden].0;
     let mm = d.header.input_format == InputFormat::Mm;
     let secili_eleman = s.secili_eleman;
@@ -1391,6 +1393,7 @@ fn sol_genel_panel(ui: &mut egui::Ui, s: &mut Durum, doc: &FormDocument) {
     }
 
     if let Some((_, _, l)) = &s.onbellek {
+        let l = l.clone();
         ui.group(|ui| {
             ui.set_width(ui.available_width());
             let cm = s.cm;
@@ -1997,6 +2000,7 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) {
     let Some((_, _, liste)) = &s.onbellek else {
         return;
     };
+    let liste = liste.clone();
     let yeni = &liste[s.secili].0;
     let (ex, ey) = kalip_yogunlugu(asil);
     let (yx, yy) = kalip_yogunlugu(yeni);
@@ -2138,6 +2142,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
     let Some((_, _, liste)) = &s.onbellek else {
         return false;
     };
+    let liste = liste.clone();
     let mut sekiller = Vec::new();
     let baz = s.ayar.baz;
     let isaretle = s.isaretle;
