@@ -44,7 +44,6 @@ struct ElemanAyar {
     ad: String,
     haric: bool,
     yaka: bool,
-    boy_sabit: bool,
     en: [f64; 6],
     boy: [f64; 6],
     art_boy: [f64; 6],
@@ -602,7 +601,6 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
             }
             let disa = if side == LineSide::Left { -1.0 } else { 1.0 };
             let mut yuv: [[Yuvarla; 2]; 3] = Default::default();
-            let (mut asil_may, mut asil_mm) = (0i64, 0.0f64);
             let taban: Vec<bool> = (0..el.lines(side).len())
                 .map(|li| el.is_base_line_row(side, li))
                 .collect();
@@ -627,42 +625,20 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                     _ if egik && yon == 0.0 => (0, (1.0, fy)),
                     _ => (0, (1.0, 1.0)),
                 };
-                asil_may += i64::from(line.rows);
-                asil_mm += line.height_mm;
                 if mm_modu {
-                    line.height_mm *= ly;
-                    line.width_mm *= lx;
-                    recalc_line_from_mm_for_side(line, &hdr, side);
+                    if ly != 1.0 || lx != 1.0 {
+                        line.height_mm *= ly;
+                        line.width_mm *= lx;
+                        recalc_line_from_mm_for_side(line, &hdr, side);
+                    }
                 } else {
-                    line.rows = yuv[tur][0].al(line.rows, ly * ky);
-                    line.stitches = yuv[tur][1].al(line.stitches, lx * kx);
-                    recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
-                }
-            }
-            if !(govde && el_ayar.boy_sabit) {
-                continue;
-            }
-            let lines = el.lines_mut(side);
-            if mm_modu {
-                let fark = asil_mm * fy - lines.iter().map(|l| l.height_mm).sum::<f64>();
-                let duz = lines
-                    .iter_mut()
-                    .filter(|l| l.height_mm > 0.0 && l.width_mm == 0.0)
-                    .max_by(|a, b| a.height_mm.total_cmp(&b.height_mm));
-                if let Some(line) = duz.filter(|_| fark.abs() > 0.01) {
-                    line.height_mm = (line.height_mm + fark).max(1.0);
-                    recalc_line_from_mm_for_side(line, &hdr, side);
-                }
-            } else {
-                let hedef = (asil_may as f64 * fy * ky).round() as i64;
-                let fark = hedef - lines.iter().map(|l| i64::from(l.rows)).sum::<i64>();
-                let duz = lines
-                    .iter_mut()
-                    .filter(|l| l.rows > 0 && l.stitches == 0)
-                    .max_by_key(|l| l.rows);
-                if let Some(line) = duz.filter(|_| fark != 0) {
-                    line.rows = (i64::from(line.rows) + fark).max(1) as i32;
-                    recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
+                    let boy = yuv[tur][0].al(line.rows, ly * ky);
+                    let en = yuv[tur][1].al(line.stitches, lx * kx);
+                    if boy != line.rows || en != line.stitches {
+                        line.rows = boy;
+                        line.stitches = en;
+                        recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
+                    }
                 }
             }
         }
@@ -1202,8 +1178,8 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
         });
 }
 
-/// Seçili elemanda boyu olan her sıra için ayrı sayaç. Yalnız o sıranın, o bedenin boyu değişir.
-fn sira_boylari(ui: &mut egui::Ui, s: &mut Durum) {
+/// Seçili elemanın bütün sıraları. − / + yalnız o sıranın, o bedendeki değerini değiştirir.
+fn sira_listesi(ui: &mut egui::Ui, s: &mut Durum) {
     let (ei, beden) = (s.secili_eleman, s.secili);
     let acik = s.ayar.baz != beden || beden == 1;
     let Some((_, _, liste)) = &s.onbellek else {
@@ -1218,63 +1194,73 @@ fn sira_boylari(ui: &mut egui::Ui, s: &mut Durum) {
     ui.group(|ui| {
         ui.set_width(ui.available_width());
         ui.label(
-            egui::RichText::new(format!(
-                "Sıra boyları • {} ({})",
-                ADLAR[beden],
-                if mm { "mm" } else { "may" }
-            ))
-            .strong()
-            .color(RENKLER[beden]),
+            egui::RichText::new(format!("Sıralar • {}", ADLAR[beden]))
+                .strong()
+                .color(RENKLER[beden]),
         );
         egui::ScrollArea::vertical()
-            .id_salt("sira_boylari")
-            .max_height(240.0)
+            .id_salt("sira_listesi")
+            .max_height(360.0)
             .show(ui, |ui| {
-                egui::Grid::new(("sira_boy_grid", ei))
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (taraf, side) in
-                            [LineSide::Left, LineSide::Right].into_iter().enumerate()
-                        {
-                            if taraf == 1 && el.mirrored {
-                                continue;
+                for (taraf, side) in [LineSide::Left, LineSide::Right].into_iter().enumerate() {
+                    if taraf == 1 && el.mirrored {
+                        ui.label("Sağ sıralar solun aynası.");
+                        continue;
+                    }
+                    let isaret = f64::from(orgu_isareti(side, el));
+                    ui.strong(format!(
+                        "{} çizgiler: {} sıra",
+                        if taraf == 0 { "Sol" } else { "Sağ" },
+                        el.lines(side).len()
+                    ));
+                    egui::Grid::new(("sira_grid", ei, taraf))
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for b in [
+                                "Sıra",
+                                "Fonksiyon",
+                                if mm { "Boy mm" } else { "Boy (may)" },
+                                if mm { "En mm" } else { "En (ilmek)" },
+                            ] {
+                                ui.strong(b);
                             }
+                            ui.end_row();
                             for (li, line) in el.lines(side).iter().enumerate() {
-                                let boy = if mm {
-                                    line.height_mm
+                                let taban = el.is_base_line_row(side, li);
+                                let kapanis = closing_line_index(el, side) == Some(li);
+                                let (boy, en) = if mm {
+                                    (line.height_mm, line.width_mm * isaret)
                                 } else {
-                                    f64::from(line.rows)
+                                    (f64::from(line.rows), f64::from(line.stitches) * isaret)
                                 };
-                                let anahtar = (ei, taraf as u8, li);
-                                // Sıfıra indirilen sıra listede kalır ki geri artırılabilsin
-                                let elle = satirlar.get(&anahtar).is_some_and(|a| a.boy[beden] != 0.0);
-                                if (boy <= 0.0 && !elle)
-                                    || el.is_base_line_row(side, li)
-                                    || closing_line_index(el, side) == Some(li)
-                                {
-                                    continue;
-                                }
-                                ui.label(format!(
-                                    "{} {}. sıra  {}",
-                                    if taraf == 0 { "Sol" } else { "Sağ" },
-                                    line.index,
-                                    line.function.label_tr()
-                                ));
-                                if line.is_curve() {
-                                    ui.label(format!("{boy:.0} (eğri: satır editöründen)"));
+                                ui.label(line.index.to_string());
+                                ui.label(if kapanis {
+                                    "Kapanış"
                                 } else {
-                                    let mut yeni = boy;
-                                    ui.add_enabled_ui(acik, |ui| {
-                                        numeric(ui, &mut yeni, 1.0, (0.0, 100_000.0), "");
-                                    });
-                                    if yeni != boy {
-                                        satirlar.entry(anahtar).or_default().boy[beden] += yeni - boy;
-                                    }
+                                    line.function.label_tr()
+                                });
+                                let anahtar = (ei, taraf as u8, li);
+                                let serbest = acik && !kapanis && !line.is_curve();
+                                let (mut yeni_boy, mut yeni_en) = (boy, en);
+                                if serbest && !taban {
+                                    numeric(ui, &mut yeni_boy, 1.0, (0.0, 100_000.0), "");
+                                } else {
+                                    ui.label(format!("{boy:.0}"));
+                                }
+                                if serbest {
+                                    numeric(ui, &mut yeni_en, 1.0, (-100_000.0, 100_000.0), "");
+                                } else {
+                                    ui.label(format!("{en:.0}"));
+                                }
+                                if yeni_boy != boy || yeni_en != en {
+                                    let a = satirlar.entry(anahtar).or_default();
+                                    a.boy[beden] += yeni_boy - boy;
+                                    a.en[beden] += (yeni_en - en) * isaret;
                                 }
                                 ui.end_row();
                             }
-                        }
-                    });
+                        });
+                }
             });
     });
 }
@@ -1330,15 +1316,12 @@ fn ust_panel(
                             el_ayar.haric = !dahil;
                         }
                         ui.checkbox(&mut el_ayar.yaka, "Yaka");
-                        if !el_ayar.yaka {
-                            ui.checkbox(&mut el_ayar.boy_sabit, "Boy sabit");
-                        }
                     });
                 }
             });
     });
     ui.add_space(4.0);
-    sira_boylari(ui, s);
+    sira_listesi(ui, s);
     ui.add_space(4.0);
     ui.horizontal_top(|ui| {
         ui.group(|ui| {
@@ -1635,7 +1618,6 @@ pub fn show(
                 ad: gorunen_ad,
                 haric: false,
                 yaka: yaka_mi,
-                boy_sabit: false,
                 en: [0.0; 6],
                 boy: [0.0; 6],
                 art_boy: [0.0; 6],
