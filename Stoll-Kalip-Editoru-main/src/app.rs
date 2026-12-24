@@ -3865,16 +3865,48 @@ impl KalipEditorApp {
                 }
                 istek
             });
-            if let Some((eleman, _, _, _)) = istek {
+            if let Some((eleman, _, _, islem)) = istek {
                 if eleman < self.doc.elements.len() {
+                    // Eleman şeridindeki küçük resme tıklamayla aynı adımlar
                     flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
-                    if self.state.selected_elem != eleman {
+                    self.state.selected_elem = eleman;
+                    self.state.all_elements_selected = false;
+                    self.state.editing_cell = None;
+                    let el = &self.doc.elements[eleman];
+                    if el.mirrored {
+                        self.state.active_table_side = LineSide::Left;
+                        self.state.right_panel_collapsed = true;
+                        if matches!(
+                            self.state.table_mode,
+                            TableMode::RightLines | TableMode::RightMarkers
+                        ) {
+                            self.state.table_mode = TableMode::LeftLines;
+                        }
+                    } else {
+                        self.state.right_panel_collapsed = false;
+                    }
+                    let side = self.state.table_mode.side();
+                    let satir_sayisi = if self.state.table_mode.is_markers() {
+                        match side {
+                            LineSide::Left => el.left_points.len(),
+                            LineSide::Right => el.right_points.len(),
+                        }
+                    } else {
+                        el.lines(side).len()
+                    };
+                    if satir_sayisi > 0 {
+                        self.state.select_single_row(0);
+                        self.state.focused_cell = Some((0, 2));
+                    } else {
                         self.state.selected_rows.clear();
                         self.state.focused_cell = None;
                     }
-                    self.state.selected_elem = eleman;
-                    // "Tümü" seçimi açık kalırsa tek eleman seçili görünmez
-                    self.state.all_elements_selected = false;
+                    if islem == 0 {
+                        self.state.set_status(
+                            format!("Beden Seti: {}. eleman seçildi.", eleman + 1),
+                            false,
+                        );
+                    }
                     ctx.request_repaint();
                 }
             }
