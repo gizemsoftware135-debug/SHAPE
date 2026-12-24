@@ -3853,6 +3853,31 @@ impl KalipEditorApp {
             for belge in bedenler {
                 self.push_and_activate_new_slot(belge);
             }
+
+            // Beden Seti'nde tıklanan eleman ana formda da (grid tablo, eleman
+            // şeridi, grafik) seçilir. İşlem 0 yalnız seçimdir; satır menüsü
+            // işlemleri (> 0) grid tabloda uygulanmak üzere yerinde bırakılır.
+            let istek_id = egui::Id::new("beden_seti_grid_istegi");
+            let istek = ctx.data_mut(|d| {
+                let istek = d.get_temp::<(usize, u8, usize, u8)>(istek_id);
+                if istek.is_some_and(|i| i.3 == 0) {
+                    d.remove::<(usize, u8, usize, u8)>(istek_id);
+                }
+                istek
+            });
+            if let Some((eleman, _, _, _)) = istek {
+                if eleman < self.doc.elements.len() {
+                    flush_active_grid_edit(&mut self.doc, &mut self.undo, &mut self.state);
+                    if self.state.selected_elem != eleman {
+                        self.state.selected_rows.clear();
+                        self.state.focused_cell = None;
+                    }
+                    self.state.selected_elem = eleman;
+                    // "Tümü" seçimi açık kalırsa tek eleman seçili görünmez
+                    self.state.all_elements_selected = false;
+                    ctx.request_repaint();
+                }
+            }
         }
 
         // 2. Curve / Line Editor Modal (drawn BEFORE LinePropsDialog so both stay open simultaneously with LineProps on top)
