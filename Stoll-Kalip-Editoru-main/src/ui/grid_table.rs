@@ -195,6 +195,73 @@ fn visible_line_cols(state: &UiState) -> Vec<(LineCol, f32)> {
 
 /// Render the Stacked Dual Tables (`Sol çizgiler` on top, `Sağ çizgiler` directly below;
 /// or `Sol işaretler` + `Sağ işaretler` in Markers mode) matching Modern Light Studio layout.
+/// Beden Seti penceresinden gelen eleman seçimi ve satır menüsü işlemleri.
+fn apply_size_set_request(
+    ctx: &egui::Context,
+    doc: &mut FormDocument,
+    undo: &mut UndoStack,
+    state: &mut UiState,
+    actions: &mut Vec<AppAction>,
+) {
+    let has_copied = !state.copied_lines.is_empty();
+    let id = egui::Id::new("beden_seti_grid_istegi");
+    let request = ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new("beden_seti_kopya_var"), has_copied);
+        let request = d.get_temp::<(usize, u8, usize, u8)>(id);
+        d.remove::<(usize, u8, usize, u8)>(id);
+        request
+    });
+    let Some((elem, side_no, row, code)) = request else {
+        return;
+    };
+    if elem >= doc.elements.len() {
+        return;
+    }
+    flush_active_grid_edit(doc, undo, state);
+    if state.selected_elem != elem {
+        state.selected_elem = elem;
+        state.selected_rows.clear();
+    }
+    ctx.request_repaint();
+    if code == 0 {
+        return;
+    }
+    let side = if side_no == 0 {
+        LineSide::Left
+    } else {
+        LineSide::Right
+    };
+    let Some(line) = doc.elements[elem].lines(side).get(row) else {
+        return;
+    };
+    let func_id = line.function.to_id();
+    state.active_table_side = side;
+    state.table_mode = if side == LineSide::Left {
+        TableMode::LeftLines
+    } else {
+        TableMode::RightLines
+    };
+    state.select_single_row(row);
+    let action = match code {
+        1 => AppAction::InsertLineBefore,
+        2 => AppAction::AppendLine,
+        3 => AppAction::DeleteSelectedLines,
+        4 => AppAction::CopySelectedLines,
+        5 => AppAction::PasteInsertLines,
+        6 => AppAction::PasteReplaceLines,
+        7 => AppAction::PasteInsertLinesSymmetric,
+        8 => AppAction::PasteReplaceLinesSymmetric,
+        9 => AppAction::OpenLineProps {
+            line_idx: row,
+            initial_tab: line_function_default_tab(func_id),
+        },
+        10 => AppAction::OpenRefLineSelect { line_idx: row },
+        11 => AppAction::OpenCurveEditor { line_idx: row },
+        _ => return,
+    };
+    actions.push(action);
+}
+
 /// 2., 3. ve sonraki elemanları numeric ile sola (−) / sağa (+) taşır.
 fn show_element_move_bar(
     ui: &mut Ui,
@@ -265,6 +332,7 @@ pub fn show_grid_area(
     catalog: &StollCatalog,
     actions: &mut Vec<AppAction>,
 ) {
+    apply_size_set_request(ui.ctx(), doc, undo, state, actions);
     show_element_move_bar(ui, doc, undo, state);
     let elem = doc.elements.get(state.selected_elem);
     let mirrored = elem.map(|e| e.mirrored).unwrap_or(true);
