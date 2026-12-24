@@ -8,16 +8,15 @@ use egui::{vec2, Color32, Pos2, Sense, Stroke};
 
 use stoll_kalip_editoru::io::prepare_and_save_doc;
 use stoll_kalip_editoru::math::{
-    auto_detect_line_function_in_context, auto_sync_closing_lines, closing_line_index, evaluate_document_geometry,
-    recalc_line_from_mm_for_side, recalc_line_from_step_edit_for_element,
-    recalc_line_from_stitches_and_rows_for_side, sync_mirrored_right_lines, SegmentSpan,
+    auto_detect_line_function_in_context, auto_sync_closing_lines, closing_line_index,
+    evaluate_document_geometry, recalc_line_from_mm_for_side,
+    recalc_line_from_step_edit_for_element, recalc_line_from_stitches_and_rows_for_side,
     snapshot_endline_distances, sync_all_endline_elements, sync_all_mirrored_elements,
-    DocumentGeometry,
+    sync_mirrored_right_lines, DocumentGeometry, SegmentSpan,
 };
 use stoll_kalip_editoru::model::{
     ElementType, FormDocument, FormHeader, InputFormat, KanteChildSlot, LineFunction, LineSegment,
-    LineSide,
-    ModuleAssignment, ShapeElement, UndoStack, YReferenceLine,
+    LineSide, ModuleAssignment, ShapeElement, UndoStack, YReferenceLine,
 };
 
 use crate::ui::element_art_label_tr;
@@ -149,7 +148,11 @@ struct Durum {
     filtre: usize,
     /// Sırada bekleyen kayıt: (kalan kare, hepsi mi)
     bekleyen: Option<(u8, bool)>,
-    onbellek: Option<(FormDocument, Ayar, Vec<(FormDocument, Arc<DocumentGeometry>)>)>,
+    onbellek: Option<(
+        FormDocument,
+        Ayar,
+        Vec<(FormDocument, Arc<DocumentGeometry>)>,
+    )>,
 }
 
 impl Default for Durum {
@@ -301,11 +304,7 @@ fn modul_genisligi(modules: &[ModuleAssignment], hepsi: i64) -> Option<i32> {
 }
 
 fn modul_genisligi_yaz(modules: &mut [ModuleAssignment], hepsi: i64, deger: i32) {
-    let hedef = if (0..=12).contains(&hepsi) {
-        hepsi
-    } else {
-        0
-    };
+    let hedef = if (0..=12).contains(&hepsi) { hepsi } else { 0 };
     if let Some(m) = modules
         .iter_mut()
         .find(|m| i64::from(m.module_art_id) == hedef)
@@ -581,7 +580,7 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
             continue;
         }
 
-        let govde = !el_ayar.haric && !el_ayar.yaka;
+        let govde = !el_ayar.haric;
         let aynali = el.mirrored;
 
         if ei > 0 {
@@ -618,8 +617,6 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                 let (tur, (lx, ly)) = match (govde && egik, yon) {
                     (true, y) if y > 0.0 => (1, art),
                     (true, y) if y < 0.0 => (2, reg),
-                    // Yaka elemanı bütün olarak ölçeklenir
-                    _ if !govde => (0, (fx, fy)),
                     // Eleman eni yalnız taban satırını, eleman boyu yalnız düz boyları değiştirir
                     _ if taban[li] => (0, (fx, 1.0)),
                     _ if egik && yon == 0.0 => (0, (1.0, fy)),
@@ -746,21 +743,9 @@ fn eylem_butonu(
     vurgu: Color32,
     dolgu: Color32,
 ) -> bool {
-    let text_color = if acik {
-        vurgu
-    } else {
-        Color32::from_gray(140)
-    };
-    let border_color = if acik {
-        vurgu
-    } else {
-        Color32::from_gray(190)
-    };
-    let bg_color = if acik {
-        dolgu
-    } else {
-        Color32::from_gray(245)
-    };
+    let text_color = if acik { vurgu } else { Color32::from_gray(140) };
+    let border_color = if acik { vurgu } else { Color32::from_gray(190) };
+    let bg_color = if acik { dolgu } else { Color32::from_gray(245) };
     let mut job = egui::text::LayoutJob::default();
     job.append(
         &format!("{ikon} {baslik}"),
@@ -816,12 +801,7 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
     });
 }
 
-fn taraf_olculeri(
-    segments: &[SegmentSpan],
-    bitis: Option<usize>,
-    cm: bool,
-    mm: bool,
-) -> [f64; 4] {
+fn taraf_olculeri(segments: &[SegmentSpan], bitis: Option<usize>, cm: bool, mm: bool) -> [f64; 4] {
     let Some(ilk) = segments.first() else {
         return [0.0; 4];
     };
@@ -912,7 +892,10 @@ fn numeric(
     let onceki = *deger;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if ui.add_sized(vec2(22.0, 22.0), egui::Button::new("−")).clicked() {
+        if ui
+            .add_sized(vec2(22.0, 22.0), egui::Button::new("−"))
+            .clicked()
+        {
             *deger = (*deger - adim).max(en_az);
         }
         ui.add_sized(
@@ -923,7 +906,10 @@ fn numeric(
                 .max_decimals(2)
                 .suffix(ek),
         );
-        if ui.add_sized(vec2(22.0, 22.0), egui::Button::new("+")).clicked() {
+        if ui
+            .add_sized(vec2(22.0, 22.0), egui::Button::new("+"))
+            .clicked()
+        {
             *deger = (*deger + adim).min(en_cok);
         }
     });
@@ -1178,19 +1164,17 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
         });
 }
 
-/// Seçili elemanın bütün sıraları. − / + yalnız o sıranın, o bedendeki değerini değiştirir.
+/// Bütün elemanların bütün sıraları. − / + yalnız o sıranın, o bedendeki değerini değiştirir.
 fn sira_listesi(ui: &mut egui::Ui, s: &mut Durum) {
-    let (ei, beden) = (s.secili_eleman, s.secili);
+    let beden = s.secili;
     let acik = s.ayar.baz != beden || beden == 1;
     let Some((_, _, liste)) = &s.onbellek else {
         return;
     };
     let d = &liste[beden].0;
-    let Some(el) = d.elements.get(ei) else {
-        return;
-    };
     let mm = d.header.input_format == InputFormat::Mm;
     let satirlar = &mut s.ayar.satirlar;
+    let elemanlar = &mut s.ayar.elemanlar;
     ui.group(|ui| {
         ui.set_width(ui.available_width());
         ui.label(
@@ -1200,64 +1184,91 @@ fn sira_listesi(ui: &mut egui::Ui, s: &mut Durum) {
         );
         egui::ScrollArea::vertical()
             .id_salt("sira_listesi")
-            .max_height(360.0)
+            .max_height(420.0)
             .show(ui, |ui| {
-                for (taraf, side) in [LineSide::Left, LineSide::Right].into_iter().enumerate() {
-                    if taraf == 1 && el.mirrored {
-                        ui.label("Sağ sıralar solun aynası.");
-                        continue;
-                    }
-                    let isaret = f64::from(orgu_isareti(side, el));
-                    ui.strong(format!(
-                        "{} çizgiler: {} sıra",
-                        if taraf == 0 { "Sol" } else { "Sağ" },
-                        el.lines(side).len()
-                    ));
-                    egui::Grid::new(("sira_grid", ei, taraf))
-                        .striped(true)
+                for (ei, (el, el_ayar)) in d.elements.iter().zip(elemanlar.iter_mut()).enumerate() {
+                    egui::CollapsingHeader::new(el_ayar.ad.clone())
+                        .id_salt(("sira_eleman", ei))
+                        .default_open(true)
                         .show(ui, |ui| {
-                            for b in [
-                                "Sıra",
-                                "Fonksiyon",
-                                if mm { "Boy mm" } else { "Boy (may)" },
-                                if mm { "En mm" } else { "En (ilmek)" },
-                            ] {
-                                ui.strong(b);
-                            }
-                            ui.end_row();
-                            for (li, line) in el.lines(side).iter().enumerate() {
-                                let taban = el.is_base_line_row(side, li);
-                                let kapanis = closing_line_index(el, side) == Some(li);
-                                let (boy, en) = if mm {
-                                    (line.height_mm, line.width_mm * isaret)
-                                } else {
-                                    (f64::from(line.rows), f64::from(line.stitches) * isaret)
-                                };
-                                ui.label(line.index.to_string());
-                                ui.label(if kapanis {
-                                    "Kapanış"
-                                } else {
-                                    line.function.label_tr()
-                                });
-                                let anahtar = (ei, taraf as u8, li);
-                                let serbest = acik && !kapanis && !line.is_curve();
-                                let (mut yeni_boy, mut yeni_en) = (boy, en);
-                                if serbest && !taban {
-                                    numeric(ui, &mut yeni_boy, 1.0, (0.0, 100_000.0), "");
-                                } else {
-                                    ui.label(format!("{boy:.0}"));
+                            ui.checkbox(&mut el_ayar.ayri, "Sol / Sağ ayrı");
+                            for (taraf, side) in
+                                [LineSide::Left, LineSide::Right].into_iter().enumerate()
+                            {
+                                if taraf == 1 && el.mirrored {
+                                    ui.label(
+                                        "Sağ sıralar solun aynası ('Sol / Sağ ayrı' ile açılır).",
+                                    );
+                                    continue;
                                 }
-                                if serbest {
-                                    numeric(ui, &mut yeni_en, 1.0, (-100_000.0, 100_000.0), "");
-                                } else {
-                                    ui.label(format!("{en:.0}"));
-                                }
-                                if yeni_boy != boy || yeni_en != en {
-                                    let a = satirlar.entry(anahtar).or_default();
-                                    a.boy[beden] += yeni_boy - boy;
-                                    a.en[beden] += (yeni_en - en) * isaret;
-                                }
-                                ui.end_row();
+                                let isaret = f64::from(orgu_isareti(side, el));
+                                ui.strong(format!(
+                                    "{} çizgiler: {} sıra",
+                                    if taraf == 0 { "Sol" } else { "Sağ" },
+                                    el.lines(side).len()
+                                ));
+                                egui::Grid::new(("sira_grid", ei, taraf))
+                                    .striped(true)
+                                    .show(ui, |ui| {
+                                        for b in [
+                                            "Sıra",
+                                            "Fonksiyon",
+                                            if mm { "Boy mm" } else { "Boy (may)" },
+                                            if mm { "En mm" } else { "En (ilmek)" },
+                                        ] {
+                                            ui.strong(b);
+                                        }
+                                        ui.end_row();
+                                        for (li, line) in el.lines(side).iter().enumerate() {
+                                            let taban = el.is_base_line_row(side, li);
+                                            let kapanis = closing_line_index(el, side) == Some(li);
+                                            let (boy, en) = if mm {
+                                                (line.height_mm, line.width_mm * isaret)
+                                            } else {
+                                                (
+                                                    f64::from(line.rows),
+                                                    f64::from(line.stitches) * isaret,
+                                                )
+                                            };
+                                            ui.label(line.index.to_string());
+                                            ui.label(if kapanis {
+                                                "Kapanış"
+                                            } else {
+                                                line.function.label_tr()
+                                            });
+                                            let anahtar = (ei, taraf as u8, li);
+                                            let serbest = acik && !kapanis && !line.is_curve();
+                                            let (mut yeni_boy, mut yeni_en) = (boy, en);
+                                            if serbest && !taban {
+                                                numeric(
+                                                    ui,
+                                                    &mut yeni_boy,
+                                                    1.0,
+                                                    (0.0, 100_000.0),
+                                                    "",
+                                                );
+                                            } else {
+                                                ui.label(format!("{boy:.0}"));
+                                            }
+                                            if serbest {
+                                                numeric(
+                                                    ui,
+                                                    &mut yeni_en,
+                                                    1.0,
+                                                    (-100_000.0, 100_000.0),
+                                                    "",
+                                                );
+                                            } else {
+                                                ui.label(format!("{en:.0}"));
+                                            }
+                                            if yeni_boy != boy || yeni_en != en {
+                                                let a = satirlar.entry(anahtar).or_default();
+                                                a.boy[beden] += yeni_boy - boy;
+                                                a.en[beden] += (yeni_en - en) * isaret;
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
                             }
                         });
                 }
@@ -1301,13 +1312,11 @@ fn ust_panel(
                 for (i, el_ayar) in s.ayar.elemanlar.iter_mut().enumerate() {
                     let aktif = s.secili_eleman == i;
                     ui.horizontal(|ui| {
-                        let yazi = egui::RichText::new(&el_ayar.ad)
-                            .strong()
-                            .color(if aktif {
-                                Color32::from_rgb(0x19, 0x76, 0xD2)
-                            } else {
-                                Color32::from_gray(40)
-                            });
+                        let yazi = egui::RichText::new(&el_ayar.ad).strong().color(if aktif {
+                            Color32::from_rgb(0x19, 0x76, 0xD2)
+                        } else {
+                            Color32::from_gray(40)
+                        });
                         if ui.selectable_label(aktif, yazi).clicked() {
                             s.secili_eleman = i;
                         }
@@ -1407,7 +1416,8 @@ fn ust_panel(
             }
             if radio.clicked() && s.ayar.baz != i {
                 if kilitli_s {
-                    s.mesaj = "S baz bedeni kilitli. Değiştirmek için 'S kilidi'ni açın.".to_string();
+                    s.mesaj =
+                        "S baz bedeni kilitli. Değiştirmek için 'S kilidi'ni açın.".to_string();
                 } else {
                     s.baz_guncelle(i);
                     s.mesaj = format!("Baz beden {} olarak güncellendi.", ADLAR[i]);
@@ -1718,7 +1728,9 @@ pub fn show(
                         egui::ScrollArea::vertical()
                             .id_salt("beden_sol")
                             .max_height(yukseklik)
-                            .show(ui, |ui| ust_panel(ui, s, &asil, &mut e, (geri_var, ileri_var)));
+                            .show(ui, |ui| {
+                                ust_panel(ui, s, &asil, &mut e, (geri_var, ileri_var))
+                            });
                     });
                     ui.separator();
                     ui.vertical(|ui| {
@@ -1729,10 +1741,7 @@ pub fn show(
                             {
                                 (s.tablo, s.satir_sekme) = (false, false);
                             }
-                            if ui
-                                .selectable_label(s.tablo, "📋 Değişen ölçüler")
-                                .clicked()
-                            {
+                            if ui.selectable_label(s.tablo, "📋 Değişen ölçüler").clicked() {
                                 (s.tablo, s.satir_sekme) = (true, false);
                             }
                             if ui
@@ -1856,8 +1865,7 @@ pub fn show(
         }
         if kaydet_hepsi {
             let _ust = stoll_kalip_editoru::catalog::suspend_topmost_for_native_dialog();
-            let mut pencere =
-                rfd::FileDialog::new().set_title("Bedenlerin kaydedileceği klasör");
+            let mut pencere = rfd::FileDialog::new().set_title("Bedenlerin kaydedileceği klasör");
             if let Some(k) = doc.file_path.as_deref().and_then(Path::parent) {
                 pencere = pencere.set_directory(k);
             }
@@ -2025,113 +2033,121 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
         .strong()
         .color(RENKLER[s.secili]),
     );
-    egui::ScrollArea::both().id_salt("olcu_tablosu").show(ui, |ui| {
-        ui.strong("Tüm bedenler (seçili eleman)");
-        let mm = asil.header.input_format == InputFormat::Mm;
-        egui::Grid::new("tum_bedenler").striped(true).show(ui, |ui| {
-            for b in [
-                "Beden",
-                "Sol boy",
-                "Sol en geniş",
-                "Sağ boy",
-                "Sağ en geniş",
-                "Toplam en",
-            ] {
-                ui.strong(b);
-            }
-            ui.end_row();
-            for (i, (d, g)) in liste.iter().enumerate() {
-                let (sol, sag, toplam) = grid_olculeri(d, g, s.secili_eleman, s.cm);
-                ui.label(egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong());
-                for v in [sol[0], sol[2], sag[0], sag[2], toplam] {
-                    ui.label(yaz_sayi(v, s.cm, mm));
+    egui::ScrollArea::both()
+        .id_salt("olcu_tablosu")
+        .show(ui, |ui| {
+            ui.strong("Tüm bedenler (seçili eleman)");
+            let mm = asil.header.input_format == InputFormat::Mm;
+            egui::Grid::new("tum_bedenler")
+                .striped(true)
+                .show(ui, |ui| {
+                    for b in [
+                        "Beden",
+                        "Sol boy",
+                        "Sol en geniş",
+                        "Sağ boy",
+                        "Sağ en geniş",
+                        "Toplam en",
+                    ] {
+                        ui.strong(b);
+                    }
+                    ui.end_row();
+                    for (i, (d, g)) in liste.iter().enumerate() {
+                        let (sol, sag, toplam) = grid_olculeri(d, g, s.secili_eleman, s.cm);
+                        ui.label(egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong());
+                        for v in [sol[0], sol[2], sag[0], sag[2], toplam] {
+                            ui.label(yaz_sayi(v, s.cm, mm));
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(8.0);
+            ui.strong("Toplamlar (yaka hariç)");
+            egui::Grid::new("olcu_toplam").striped(true).show(ui, |ui| {
+                for b in ["Bölüm", "Taraf", "May", "Boy cm", "İlmek", "En cm"] {
+                    ui.strong(b);
                 }
                 ui.end_row();
-            }
-        });
-        ui.add_space(8.0);
-        ui.strong("Toplamlar (yaka hariç)");
-        egui::Grid::new("olcu_toplam").striped(true).show(ui, |ui| {
-            for b in ["Bölüm", "Taraf", "May", "Boy cm", "İlmek", "En cm"] {
-                ui.strong(b);
-            }
-            ui.end_row();
-            for (tur, taraflar) in toplam.iter().enumerate() {
-                for (ti, &(m1, m2, i1, i2)) in taraflar.iter().enumerate() {
-                    ui.label(TURLER[tur]);
-                    ui.label(["Sol", "Sağ"][ti]);
-                    fark(ui, m1.to_string(), m2.to_string());
-                    fark(
-                        ui,
-                        format!("{:.1}", cm_ceviri(m1, ey)),
-                        format!("{:.1}", cm_ceviri(m2, yy)),
-                    );
-                    fark(ui, i1.to_string(), i2.to_string());
-                    fark(
-                        ui,
-                        format!("{:.1}", cm_ceviri(i1, ex)),
-                        format!("{:.1}", cm_ceviri(i2, yx)),
-                    );
-                    ui.end_row();
-                }
-            }
-        });
-        ui.add_space(8.0);
-        for (ei, (e1, e2)) in asil.elements.iter().zip(&yeni.elements).enumerate() {
-            let yaka = s.ayar.elemanlar.get(ei).is_some_and(|e| e.yaka);
-            let el_baslik = s
-                .ayar
-                .elemanlar
-                .get(ei)
-                .map(|e| e.ad.clone())
-                .unwrap_or_else(|| format!("Eleman {}", ei + 1));
-            ui.horizontal_top(|ui| {
-                for side in [LineSide::Left, LineSide::Right] {
-                    ui.vertical(|ui| {
-                        let taraf = if side == LineSide::Left { "Sol" } else { "Sağ" };
-                        let isaret = if s.orgu_isareti {
-                            orgu_isareti(side, e1)
-                        } else {
-                            1
-                        };
-                        let ek = if yaka { " (yaka)" } else { "" };
-                        ui.strong(format!("{el_baslik}{ek}  •  {taraf} çizgiler"));
-                        egui::Grid::new(("olcu_satir", ei, taraf))
-                            .striped(true)
-                            .show(ui, |ui| {
-                                for b in ["No", "Boy (may)", "En (ilmek)", "Boy cm", "En cm"] {
-                                    ui.strong(b);
-                                }
-                                ui.end_row();
-                                for (a, b) in e1.lines(side).iter().zip(e2.lines(side).iter()) {
-                                    ui.label(a.index.to_string());
-                                    fark(ui, a.rows.to_string(), b.rows.to_string());
-                                    fark(
-                                        ui,
-                                        (a.stitches * isaret).to_string(),
-                                        (b.stitches * isaret).to_string(),
-                                    );
-                                    let k = f64::from(isaret);
-                                    fark(
-                                        ui,
-                                        format!("{:.2}", a.height_mm / 10.0),
-                                        format!("{:.2}", b.height_mm / 10.0),
-                                    );
-                                    fark(
-                                        ui,
-                                        format!("{:.2}", a.width_mm / 10.0 * k + 0.0),
-                                        format!("{:.2}", b.width_mm / 10.0 * k + 0.0),
-                                    );
-                                    ui.end_row();
-                                }
-                            });
-                        ui.add_space(6.0);
-                    });
-                    ui.add_space(16.0);
+                for (tur, taraflar) in toplam.iter().enumerate() {
+                    for (ti, &(m1, m2, i1, i2)) in taraflar.iter().enumerate() {
+                        ui.label(TURLER[tur]);
+                        ui.label(["Sol", "Sağ"][ti]);
+                        fark(ui, m1.to_string(), m2.to_string());
+                        fark(
+                            ui,
+                            format!("{:.1}", cm_ceviri(m1, ey)),
+                            format!("{:.1}", cm_ceviri(m2, yy)),
+                        );
+                        fark(ui, i1.to_string(), i2.to_string());
+                        fark(
+                            ui,
+                            format!("{:.1}", cm_ceviri(i1, ex)),
+                            format!("{:.1}", cm_ceviri(i2, yx)),
+                        );
+                        ui.end_row();
+                    }
                 }
             });
-        }
-    });
+            ui.add_space(8.0);
+            for (ei, (e1, e2)) in asil.elements.iter().zip(&yeni.elements).enumerate() {
+                let yaka = s.ayar.elemanlar.get(ei).is_some_and(|e| e.yaka);
+                let el_baslik = s
+                    .ayar
+                    .elemanlar
+                    .get(ei)
+                    .map(|e| e.ad.clone())
+                    .unwrap_or_else(|| format!("Eleman {}", ei + 1));
+                ui.horizontal_top(|ui| {
+                    for side in [LineSide::Left, LineSide::Right] {
+                        ui.vertical(|ui| {
+                            let taraf = if side == LineSide::Left {
+                                "Sol"
+                            } else {
+                                "Sağ"
+                            };
+                            let isaret = if s.orgu_isareti {
+                                orgu_isareti(side, e1)
+                            } else {
+                                1
+                            };
+                            let ek = if yaka { " (yaka)" } else { "" };
+                            ui.strong(format!("{el_baslik}{ek}  •  {taraf} çizgiler"));
+                            egui::Grid::new(("olcu_satir", ei, taraf))
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    for b in ["No", "Boy (may)", "En (ilmek)", "Boy cm", "En cm"] {
+                                        ui.strong(b);
+                                    }
+                                    ui.end_row();
+                                    for (a, b) in e1.lines(side).iter().zip(e2.lines(side).iter()) {
+                                        ui.label(a.index.to_string());
+                                        fark(ui, a.rows.to_string(), b.rows.to_string());
+                                        fark(
+                                            ui,
+                                            (a.stitches * isaret).to_string(),
+                                            (b.stitches * isaret).to_string(),
+                                        );
+                                        let k = f64::from(isaret);
+                                        fark(
+                                            ui,
+                                            format!("{:.2}", a.height_mm / 10.0),
+                                            format!("{:.2}", b.height_mm / 10.0),
+                                        );
+                                        fark(
+                                            ui,
+                                            format!("{:.2}", a.width_mm / 10.0 * k + 0.0),
+                                            format!("{:.2}", b.width_mm / 10.0 * k + 0.0),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                            ui.add_space(6.0);
+                        });
+                        ui.add_space(16.0);
+                    }
+                });
+            }
+        });
 }
 
 fn orgu_isareti(side: LineSide, el: &ShapeElement) -> i32 {
@@ -2142,8 +2158,7 @@ fn orgu_isareti(side: LineSide, el: &ShapeElement) -> i32 {
     };
     if !ana {
         if let Some(cl) = closing_line_index(el, side).and_then(|i| el.lines(side).get(i)) {
-            if cl.stitches * temel < 0
-                || (cl.stitches == 0 && cl.width_mm * f64::from(temel) < 0.0)
+            if cl.stitches * temel < 0 || (cl.stitches == 0 && cl.width_mm * f64::from(temel) < 0.0)
             {
                 return -temel;
             }
@@ -2233,10 +2248,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
                     yakin.push(*i);
                 }
             }
-            painter.add(egui::Shape::line(
-                nokta,
-                Stroke::new(kalinlik, RENKLER[*i]),
-            ));
+            painter.add(egui::Shape::line(nokta, Stroke::new(kalinlik, RENKLER[*i])));
         }
     }
     if let (true, Some(ys)) = (isaretle, yer_secili) {
@@ -2349,7 +2361,10 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
     painter.text(
         alan.left_top() + vec2(10.0, 8.0),
         egui::Align2::LEFT_TOP,
-        format!("{}  •  çizgiye tıkla: seç, çift tıkla: kaydet", ADLAR[s.secili]),
+        format!(
+            "{}  •  çizgiye tıkla: seç, çift tıkla: kaydet",
+            ADLAR[s.secili]
+        ),
         egui::FontId::proportional(16.0),
         RENKLER[s.secili],
     );
