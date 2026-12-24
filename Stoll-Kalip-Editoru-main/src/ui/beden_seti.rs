@@ -844,7 +844,7 @@ fn eylem_butonu(
             .strong(),
     )
     .fill(bg_color)
-    .stroke(Stroke::new(1.5, border_color))
+    .stroke(Stroke::new(1.5_f32, border_color))
     .corner_radius(5.0)
     .min_size(vec2(0.0, 34.0));
     ui.add_enabled(acik, buton).clicked()
@@ -865,7 +865,7 @@ fn beden_secici(ui: &mut egui::Ui, s: &mut Durum) {
                 .color(if secili { Color32::WHITE } else { RENKLER[i] });
             let buton = egui::Button::new(yazi)
                 .fill(if secili { RENKLER[i] } else { Color32::WHITE })
-                .stroke(Stroke::new(1.6, RENKLER[i]))
+                .stroke(Stroke::new(1.6_f32, RENKLER[i]))
                 .corner_radius(5.0)
                 .min_size(vec2(64.0, 26.0));
             if ui.add(buton).clicked() {
@@ -1776,7 +1776,8 @@ pub fn show(
                                 RENKLER[s.secili].g(),
                                 RENKLER[s.secili].b(),
                             );
-                            let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                             ui.painter().rect_filled(
                                 rect,
                                 2.0,
@@ -1992,7 +1993,7 @@ fn olcu(l: &LineSegment) -> (i32, i32) {
     (l.rows, l.stitches.abs())
 }
 
-fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
+fn olcu_tablosu(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) {
     let Some((_, _, liste)) = &s.onbellek else {
         return;
     };
@@ -2124,7 +2125,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
     painter.rect_stroke(
         alan,
         6.0,
-        Stroke::new(1.0, Color32::from_gray(220)),
+        Stroke::new(1.0_f32, Color32::from_gray(220)),
         egui::StrokeKind::Inside,
     );
     if resp.dragged() {
@@ -2178,7 +2179,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
                 .iter()
                 .map(|&(x, y)| merkez + vec2((x - cx) as f32, -(y - ky) as f32) * olcek)
                 .collect();
-            let kalem = Stroke::new(2.0, Color32::from_gray(120));
+            let kalem = Stroke::new(2.0_f32, Color32::from_gray(120));
             painter.extend(egui::Shape::dashed_line(&nokta, kalem, 7.0, 4.0));
         }
     }
@@ -2192,7 +2193,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
         if *i == s.secili {
             yer_secili = Some((cx, kayma_y));
         }
-        let kalinlik = if *i == s.secili { 3.8 } else { 1.6 };
+        let kalinlik = if *i == s.secili { 3.8_f32 } else { 1.6_f32 };
         for c in cizgiler {
             let nokta: Vec<Pos2> = c
                 .iter()
@@ -2299,7 +2300,10 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
                     } else {
                         kutu.left_center()
                     };
-                    painter.line_segment([orta, uc], Stroke::new(0.8, Color32::from_gray(150)));
+                    painter.line_segment(
+                        [orta, uc],
+                        Stroke::new(0.8_f32, Color32::from_gray(150)),
+                    );
                     painter.rect_filled(kutu, 3.0, Color32::WHITE);
                     painter.galley(kutu.min + vec2(3.0, 1.0), yazi, kirmizi);
                 }
@@ -2320,9 +2324,15 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
     let cubuk_boy = (100.0 * s.zoom).clamp(40.0, 180.0);
     let c0 = alan.right_bottom() + vec2(-cubuk_boy - 16.0, -16.0);
     let c1 = c0 + vec2(cubuk_boy, 0.0);
-    painter.line_segment([c0, c1], Stroke::new(2.0, Color32::from_gray(90)));
-    painter.line_segment([c0 - vec2(0.0, 5.0), c0 + vec2(0.0, 5.0)], Stroke::new(1.5, Color32::from_gray(90)));
-    painter.line_segment([c1 - vec2(0.0, 5.0), c1 + vec2(0.0, 5.0)], Stroke::new(1.5, Color32::from_gray(90)));
+    painter.line_segment([c0, c1], Stroke::new(2.0_f32, Color32::from_gray(90)));
+    painter.line_segment(
+        [c0 - vec2(0.0, 5.0), c0 + vec2(0.0, 5.0)],
+        Stroke::new(1.5_f32, Color32::from_gray(90)),
+    );
+    painter.line_segment(
+        [c1 - vec2(0.0, 5.0), c1 + vec2(0.0, 5.0)],
+        Stroke::new(1.5_f32, Color32::from_gray(90)),
+    );
     painter.text(
         c0 + vec2(cubuk_boy * 0.5, -6.0),
         egui::Align2::CENTER_BOTTOM,
