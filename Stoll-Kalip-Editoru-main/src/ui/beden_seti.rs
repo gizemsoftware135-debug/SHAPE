@@ -1202,6 +1202,83 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
         });
 }
 
+/// Seçili elemanda boyu olan her sıra için ayrı sayaç. Yalnız o sıranın, o bedenin boyu değişir.
+fn sira_boylari(ui: &mut egui::Ui, s: &mut Durum) {
+    let (ei, beden) = (s.secili_eleman, s.secili);
+    let acik = s.ayar.baz != beden || beden == 1;
+    let Some((_, _, liste)) = &s.onbellek else {
+        return;
+    };
+    let d = &liste[beden].0;
+    let Some(el) = d.elements.get(ei) else {
+        return;
+    };
+    let mm = d.header.input_format == InputFormat::Mm;
+    let satirlar = &mut s.ayar.satirlar;
+    ui.group(|ui| {
+        ui.set_width(ui.available_width());
+        ui.label(
+            egui::RichText::new(format!(
+                "Sıra boyları • {} ({})",
+                ADLAR[beden],
+                if mm { "mm" } else { "may" }
+            ))
+            .strong()
+            .color(RENKLER[beden]),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("sira_boylari")
+            .max_height(240.0)
+            .show(ui, |ui| {
+                egui::Grid::new(("sira_boy_grid", ei))
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (taraf, side) in
+                            [LineSide::Left, LineSide::Right].into_iter().enumerate()
+                        {
+                            if taraf == 1 && el.mirrored {
+                                continue;
+                            }
+                            for (li, line) in el.lines(side).iter().enumerate() {
+                                let boy = if mm {
+                                    line.height_mm
+                                } else {
+                                    f64::from(line.rows)
+                                };
+                                let anahtar = (ei, taraf as u8, li);
+                                // Sıfıra indirilen sıra listede kalır ki geri artırılabilsin
+                                let elle = satirlar.get(&anahtar).is_some_and(|a| a.boy[beden] != 0.0);
+                                if (boy <= 0.0 && !elle)
+                                    || el.is_base_line_row(side, li)
+                                    || closing_line_index(el, side) == Some(li)
+                                {
+                                    continue;
+                                }
+                                ui.label(format!(
+                                    "{} {}. sıra  {}",
+                                    if taraf == 0 { "Sol" } else { "Sağ" },
+                                    line.index,
+                                    line.function.label_tr()
+                                ));
+                                if line.is_curve() {
+                                    ui.label(format!("{boy:.0} (eğri: satır editöründen)"));
+                                } else {
+                                    let mut yeni = boy;
+                                    ui.add_enabled_ui(acik, |ui| {
+                                        numeric(ui, &mut yeni, 1.0, (0.0, 100_000.0), "");
+                                    });
+                                    if yeni != boy {
+                                        satirlar.entry(anahtar).or_default().boy[beden] += yeni - boy;
+                                    }
+                                }
+                                ui.end_row();
+                            }
+                        }
+                    });
+            });
+    });
+}
+
 fn ust_panel(
     ui: &mut egui::Ui,
     s: &mut Durum,
@@ -1261,6 +1338,8 @@ fn ust_panel(
             });
     });
     ui.add_space(4.0);
+    sira_boylari(ui, s);
+    ui.add_space(4.0);
     ui.horizontal_top(|ui| {
         ui.group(|ui| {
             ui.vertical(|ui| {
@@ -1276,7 +1355,7 @@ fn ust_panel(
                             let (en_lbl, boy_lbl) = if el_ayar.yaka {
                                 ("Yaka açıklığı", "Yaka düşük.")
                             } else {
-                                ("Taban eni %", "Düz boy %")
+                                ("Taban eni %", "Tüm düz boylar %")
                             };
                             for (etiket, deger) in [
                                 (en_lbl, &mut el_ayar.en[secili]),
