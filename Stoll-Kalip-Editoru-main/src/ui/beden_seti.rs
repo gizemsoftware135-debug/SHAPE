@@ -184,7 +184,7 @@ impl Default for Durum {
             yazilan: None,
             uygulanan: None,
             kimlik: (None, String::new()),
-            satir_sekme: false,
+            satir_sekme: true,
             oturum: false,
             filtre: 0,
             bekleyen: None,
@@ -257,20 +257,14 @@ fn yeniden_bazla(ayar: &mut Ayar, b: usize) {
         d.iter_mut().for_each(|v| *v -= t);
     }
     for el in &mut ayar.elemanlar {
-        for (govde, ek) in [
-            (&el.boy, &mut el.art_boy),
-            (&el.en, &mut el.art_en),
-            (&el.boy, &mut el.reg_boy),
-            (&el.en, &mut el.reg_en),
+        for dizi in [
+            &mut el.en,
+            &mut el.boy,
+            &mut el.art_en,
+            &mut el.art_boy,
+            &mut el.reg_en,
+            &mut el.reg_boy,
         ] {
-            let (gb, eb) = (govde[b], ek[b]);
-            for i in 0..6 {
-                let yeni_govde = (100.0 + govde[i]) / (100.0 + gb) * 100.0;
-                let yeni_toplam = (100.0 + govde[i] + ek[i]) / (100.0 + gb + eb) * 100.0;
-                ek[i] = yeni_toplam - yeni_govde;
-            }
-        }
-        for dizi in [&mut el.en, &mut el.boy] {
             let yeni_baz = dizi[b];
             for v in dizi.iter_mut() {
                 *v = ((100.0 + *v) / (100.0 + yeni_baz) - 1.0) * 100.0;
@@ -553,13 +547,14 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                 1.0 + el_ayar.boy[beden] / 100.0,
             )
         };
+        // Artırma ve reglan, eleman en/boy yüzdesinden bağımsızdır
         let art = (
-            fx + el_ayar.art_en[beden] / 100.0,
-            fy + el_ayar.art_boy[beden] / 100.0,
+            1.0 + el_ayar.art_en[beden] / 100.0,
+            1.0 + el_ayar.art_boy[beden] / 100.0,
         );
         let reg = (
-            fx + el_ayar.reg_en[beden] / 100.0,
-            fy + el_ayar.reg_boy[beden] / 100.0,
+            1.0 + el_ayar.reg_en[beden] / 100.0,
+            1.0 + el_ayar.reg_boy[beden] / 100.0,
         );
 
         let kay = el_ayar.kaydir_x[beden];
@@ -608,7 +603,10 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
             let disa = if side == LineSide::Left { -1.0 } else { 1.0 };
             let mut yuv: [[Yuvarla; 2]; 3] = Default::default();
             let (mut asil_may, mut asil_mm) = (0i64, 0.0f64);
-            for line in el.lines_mut(side).iter_mut() {
+            let taban: Vec<bool> = (0..el.lines(side).len())
+                .map(|li| el.is_base_line_row(side, li))
+                .collect();
+            for (li, line) in el.lines_mut(side).iter_mut().enumerate() {
                 let yon = if mm_modu {
                     line.width_mm * disa
                 } else {
@@ -622,7 +620,12 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                 let (tur, (lx, ly)) = match (govde && egik, yon) {
                     (true, y) if y > 0.0 => (1, art),
                     (true, y) if y < 0.0 => (2, reg),
-                    _ => (0, (fx, fy)),
+                    // Yaka elemanı bütün olarak ölçeklenir
+                    _ if !govde => (0, (fx, fy)),
+                    // Eleman eni yalnız taban satırını, eleman boyu yalnız düz boyları değiştirir
+                    _ if taban[li] => (0, (fx, 1.0)),
+                    _ if egik && yon == 0.0 => (0, (1.0, fy)),
+                    _ => (0, (1.0, 1.0)),
                 };
                 asil_may += i64::from(line.rows);
                 asil_mm += line.height_mm;
@@ -1032,7 +1035,6 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
     let filtre = s.filtre;
     let satirlar = &mut s.ayar.satirlar;
     let elemanlar = &mut s.ayar.elemanlar;
-    let secili_eleman = s.secili_eleman;
     let yukseklik = (ui.available_height() * 0.62).max(200.0);
     egui::ScrollArea::both()
         .id_salt("satir_ayari")
@@ -1041,7 +1043,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
             for (ei, (el, el_ayar)) in d.elements.iter().zip(elemanlar.iter_mut()).enumerate() {
                 egui::CollapsingHeader::new(el_ayar.ad.clone())
                     .id_salt(("satir_el", ei))
-                    .default_open(ei == secili_eleman)
+                    .default_open(true)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut el_ayar.ayri, "Sol / Sağ ayrı");
@@ -1274,7 +1276,7 @@ fn ust_panel(
                             let (en_lbl, boy_lbl) = if el_ayar.yaka {
                                 ("Yaka açıklığı", "Yaka düşük.")
                             } else {
-                                ("Eleman en %", "Eleman boy %")
+                                ("Taban eni %", "Düz boy %")
                             };
                             for (etiket, deger) in [
                                 (en_lbl, &mut el_ayar.en[secili]),
@@ -1554,7 +1556,7 @@ pub fn show(
                 ad: gorunen_ad,
                 haric: false,
                 yaka: yaka_mi,
-                boy_sabit: !yaka_mi,
+                boy_sabit: false,
                 en: [0.0; 6],
                 boy: [0.0; 6],
                 art_boy: [0.0; 6],
@@ -1673,7 +1675,7 @@ pub fn show(
                                 (s.tablo, s.satir_sekme) = (true, false);
                             }
                             if ui
-                                .selectable_label(s.satir_sekme, "🎚 Satır ayarı")
+                                .selectable_label(s.satir_sekme, "🎚 Sol / Sağ tablo")
                                 .clicked()
                             {
                                 (s.tablo, s.satir_sekme) = (false, true);
