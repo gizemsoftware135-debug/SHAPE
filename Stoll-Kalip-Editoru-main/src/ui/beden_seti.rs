@@ -15,11 +15,12 @@ use stoll_kalip_editoru::math::{
     DocumentGeometry,
 };
 use stoll_kalip_editoru::model::{
-    ElementType, FormDocument, FormHeader, InputFormat, KanteChildSlot, LineSegment, LineSide,
+    ElementType, FormDocument, FormHeader, InputFormat, KanteChildSlot, LineFunction, LineSegment,
+    LineSide,
     ModuleAssignment, ShapeElement, UndoStack, YReferenceLine,
 };
 
-use crate::ui::{element_art_label_tr, line_function_grid_label_tr};
+use crate::ui::element_art_label_tr;
 
 const ADLAR: [&str; 6] = ["XS", "S", "M", "L", "XL", "XXL"];
 const RENKLER: [Color32; 6] = [
@@ -68,6 +69,7 @@ struct SatirAyar {
     genislik: [f64; 6],
     sondurme: [f64; 6],
     yorum: [Option<String>; 6],
+    fonksiyon: [Option<LineFunction>; 6],
 }
 
 /// (eleman, taraf: 0 = sol / 1 = sağ, satır)
@@ -449,6 +451,11 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
         }
         if a.grup[beden] != 0.0 {
             line.group = (line.group + a.grup[beden].round() as i32).clamp(0, 99);
+        }
+        // Elle seçilen fonksiyon, otomatik algılamadan sonra uygulanır
+        if let Some(f) = a.fonksiyon[beden].filter(|_| !taban) {
+            line.function = f;
+            line.user_set_function = true;
         }
         genislik_uygula(line, a.genislik[beden], a.sondurme[beden]);
         if let Some(y) = &a.yorum[beden] {
@@ -944,6 +951,43 @@ fn numeric(
     *deger != onceki
 }
 
+/// Satırın fonksiyonunu yalnız seçili beden için değiştirir.
+fn fonksiyon_secimi(
+    ui: &mut egui::Ui,
+    kimlik: (usize, usize, usize),
+    mevcut: LineFunction,
+    secim: &mut Option<LineFunction>,
+    acik: bool,
+) {
+    let ad = |f: LineFunction| {
+        if f == LineFunction::None {
+            "Düz (boş)"
+        } else {
+            f.label_tr()
+        }
+    };
+    ui.add_enabled_ui(acik, |ui| {
+        egui::ComboBox::from_id_salt(("satir_fonk", kimlik))
+            .selected_text(ad(mevcut))
+            .width(120.0)
+            .show_ui(ui, |ui| {
+                // Reglan M, Temel ve Bağlantı ek veri istediği için listede yok
+                for f in [
+                    LineFunction::None,
+                    LineFunction::Narrowing,
+                    LineFunction::Widening,
+                    LineFunction::BindOff,
+                    LineFunction::FadeOut,
+                    LineFunction::Gore,
+                ] {
+                    if ui.selectable_label(mevcut == f, ad(f)).clicked() {
+                        *secim = Some(f);
+                    }
+                }
+            });
+    });
+}
+
 /// Bütün elemanların seçili bedendeki bütün sol/sağ satırlarını sütun sütun ayarlar.
 fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
     let beden = s.secili;
@@ -981,6 +1025,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                     dizi[beden] = 0.0;
                 }
                 a.yorum[beden] = None;
+                a.fonksiyon[beden] = None;
             }
         }
     });
@@ -1124,7 +1169,13 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                 }
                                             }
                                         }
-                                        ui.label(line_function_grid_label_tr(line.function.to_id()));
+                                        fonksiyon_secimi(
+                                            ui,
+                                            (ei, taraf, li),
+                                            line.function,
+                                            &mut a.fonksiyon[beden],
+                                            acik && !taban,
+                                        );
                                         hucre(ui, f64::from(line.group), &mut a.grup[beden], true);
                                         let mut yorum = line.comment.clone();
                                         if ui
